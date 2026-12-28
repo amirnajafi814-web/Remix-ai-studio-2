@@ -1,0 +1,238 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidProjectId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 120
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data is map
+        && data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && (!('email' in data) || (data.email is string && data.email.size() <= 200))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChannelMode(mode) {
+      return mode is string
+        && mode in [
+          'football',
+          'boardgame',
+          'eating',
+          'jokes',
+          'shopping',
+          'dubbing',
+          'vlog',
+          'reaction',
+          'podcast',
+          'tech',
+          'horror',
+          'cooking'
+        ];
+    }
+
+    function isValidAspectRatio(ratio) {
+      return ratio is string && ratio in ['16:9', '9:16', '1:1'];
+    }
+
+    function isValidCloudProject(data, userId, projectId) {
+      return data is map
+        && data.keys().hasAll([
+          'projectId',
+          'ownerId',
+          'name',
+          'channelMode',
+          'aspectRatio',
+          'targetMinutes',
+          'duration',
+          'segmentCount',
+          'version',
+          'isDemoMode',
+          'isDemoFacecam',
+          'facecamConfig',
+          'editorState',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'projectId',
+          'ownerId',
+          'name',
+          'channelMode',
+          'aspectRatio',
+          'targetMinutes',
+          'duration',
+          'segmentCount',
+          'version',
+          'isDemoMode',
+          'isDemoFacecam',
+          'facecamName',
+          'facecamConfig',
+          'editorState',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.projectId is string
+        && isValidProjectId(data.projectId)
+        && data.projectId == projectId
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 160
+        && isValidChannelMode(data.channelMode)
+        && isValidAspectRatio(data.aspectRatio)
+        && data.targetMinutes is number
+        && data.targetMinutes >= 0.5
+        && data.targetMinutes <= 180
+        && data.duration is number
+        && data.duration >= 0
+        && data.duration <= 43200
+        && data.segmentCount is number
+        && data.segmentCount >= 0
+        && data.segmentCount <= 5000
+        && data.version is number
+        && data.version >= 1
+        && data.version <= 100
+        && data.isDemoMode is bool
+        && data.isDemoFacecam is bool
+        && (!('facecamName' in data) || (data.facecamName is string && data.facecamName.size() <= 160))
+        && data.facecamConfig is map
+        && data.editorState is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // --- Private User Profiles (PII Isolated Strictly to Owner) ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'email',
+          'photoURL',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      // --- Private Cloud Projects Subcollection (Master Gate Protected) ---
+      match /projects/{projectId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidProjectId(projectId)
+          && resource.data.ownerId == request.auth.uid
+          && parentUserExists(userId);
+
+        allow list: if isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidProjectId(projectId)
+          && isValidCloudProject(incoming(), userId, projectId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidProjectId(projectId)
+          && isValidCloudProject(incoming(), userId, projectId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().projectId == existing().projectId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'channelMode',
+            'aspectRatio',
+            'targetMinutes',
+            'duration',
+            'segmentCount',
+            'version',
+            'isDemoMode',
+            'isDemoFacecam',
+            'facecamName',
+            'facecamConfig',
+            'editorState',
+            'updatedAt'
+          ])
+          && parentUserExists(userId);
+
+        allow delete: if isOwner(userId)
+          && isValidId(userId)
+          && isValidProjectId(projectId)
+          && existing().ownerId == request.auth.uid
+          && parentUserExists(userId);
+      }
+    }
+  }
+}

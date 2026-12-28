@@ -183,6 +183,46 @@ export function computeOverlayAnimationTransform(params: OverlayAnimParams): Ove
       }
       break;
     }
+    case "slide_right": {
+      if (pIn < 1) {
+        offsetX -= (1 - easeOutCubic(pIn)) * baseDim * 0.22 * power;
+        alpha *= easeOutCubic(pIn);
+      }
+      break;
+    }
+    case "slide_down": {
+      if (pIn < 1) {
+        offsetY -= (1 - easeOutCubic(pIn)) * baseDim * 0.16 * power;
+        alpha *= easeOutCubic(pIn);
+      }
+      break;
+    }
+    case "rotate_3d": {
+      // Simulated perspective Y-axis spin using horizontal scale cosine
+      const spinPhase = pIn < 1 ? (1 - easeOutCubic(pIn)) * Math.PI * 1.5 : 0;
+      const perspScale = Math.max(0.18, Math.abs(Math.cos(spinPhase)));
+      scale *= pIn < 1 ? 0.6 + easeOutCubic(pIn) * 0.4 : 1;
+      rotationDeg += Math.sin(spinPhase) * 14 * power;
+      alpha *= pIn < 1 ? Math.min(1, pIn * 2.1) * (0.4 + 0.6 * perspScale) : 1;
+      break;
+    }
+    case "combo_epic": {
+      if (pIn < 1) {
+        const e = easeOutBack(pIn);
+        scale *= Math.max(0.2, 0.4 + e * 0.6);
+        rotationDeg += (1 - easeOutCubic(pIn)) * -28 * power;
+        offsetY += (1 - easeOutCubic(pIn)) * baseDim * 0.08 * power;
+        alpha *= Math.min(1, pIn * 2.2);
+      } else {
+        scale *= 1 + Math.sin(localTime * 4.5) * 0.03 * power;
+      }
+      break;
+    }
+    case "typewriter":
+    case "word_by_word": {
+      alpha *= Math.min(1, localTime / 0.08);
+      break;
+    }
   }
 
   // Exit motion
@@ -190,10 +230,13 @@ export function computeOverlayAnimationTransform(params: OverlayAnimParams): Ove
     const outEase = 1 - easeOutCubic(pOut); // 0 when visible -> 1 when gone
     switch (animOut) {
       case "fade":
+      case "typewriter":
+      case "word_by_word":
         alpha *= pOut;
         break;
       case "pop":
       case "scale_zoom":
+      case "combo_epic":
         scale *= Math.max(0.2, 1 - outEase * 0.65);
         alpha *= pOut;
         break;
@@ -201,12 +244,21 @@ export function computeOverlayAnimationTransform(params: OverlayAnimParams): Ove
         offsetY -= outEase * baseDim * 0.12 * power;
         alpha *= pOut;
         break;
+      case "slide_down":
+        offsetY += outEase * baseDim * 0.12 * power;
+        alpha *= pOut;
+        break;
       case "slide_left":
       case "slide":
         offsetX -= outEase * baseDim * 0.2 * power;
         alpha *= pOut;
         break;
+      case "slide_right":
+        offsetX += outEase * baseDim * 0.2 * power;
+        alpha *= pOut;
+        break;
       case "spin":
+      case "rotate_3d":
         rotationDeg += outEase * 240;
         scale *= Math.max(0.2, 1 - outEase * 0.7);
         alpha *= pOut;

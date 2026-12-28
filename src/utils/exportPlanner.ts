@@ -400,12 +400,18 @@ export function buildOutputTimelineMap(
 
   for (const seg of kept) {
     const srcDur = Math.max(0.05, seg.end - seg.start);
+    const isFreeze = Boolean(seg.freezeFrame);
+    const freezeAnchor = isFreeze
+      ? Math.max(seg.start, Math.min(seg.end, seg.freezeAt ?? (seg.start + seg.end) / 2))
+      : seg.start;
+    const isReversed = Boolean(seg.reversed) && !isFreeze;
     const n = Math.max(16, samplesPerSegment);
     const du = 1 / n;
+    const startSrc = isFreeze ? freezeAnchor : isReversed ? seg.end : seg.start;
     const samples: Array<{ outLocal: number; srcTime: number; speed: number }> = [
       {
         outLocal: 0,
-        srcTime: seg.start,
+        srcTime: startSrc,
         speed: Math.max(0.25, Math.min(4, getSpeedAtProgress(seg, 0))),
       },
     ];
@@ -416,9 +422,14 @@ export function buildOutputTimelineMap(
       const spd = Math.max(0.25, Math.min(4, getSpeedAtProgress(seg, uMid)));
       const dSrc = srcDur * du;
       outLocal += dSrc / spd;
+      const nextSrc = isFreeze
+        ? freezeAnchor
+        : isReversed
+          ? seg.end - srcDur * uEnd
+          : seg.start + srcDur * uEnd;
       samples.push({
         outLocal,
-        srcTime: seg.start + srcDur * uEnd,
+        srcTime: nextSrc,
         speed: Math.max(0.25, Math.min(4, getSpeedAtProgress(seg, uEnd))),
       });
     }
@@ -497,13 +508,21 @@ export function mapSourceTimeToOutputTime(
   for (const entry of entries) {
     if (sourceTime >= entry.segment.start - 0.01 && sourceTime <= entry.segment.end + 0.01) {
       const clampedSrc = Math.max(entry.segment.start, Math.min(entry.segment.end, sourceTime));
+      if (entry.segment.freezeFrame) {
+        const frac =
+          (clampedSrc - entry.segment.start) /
+          Math.max(0.05, entry.segment.end - entry.segment.start);
+        return entry.outStart + entry.outDuration * frac;
+      }
       const samples = entry.samples;
       for (let i = 0; i < samples.length - 1; i++) {
         const a = samples[i];
         const b = samples[i + 1];
-        if (clampedSrc >= a.srcTime && clampedSrc <= b.srcTime) {
-          const span = Math.max(1e-6, b.srcTime - a.srcTime);
-          const frac = (clampedSrc - a.srcTime) / span;
+        const lo = Math.min(a.srcTime, b.srcTime);
+        const hi = Math.max(a.srcTime, b.srcTime);
+        if (clampedSrc >= lo && clampedSrc <= hi) {
+          const span = Math.abs(b.srcTime - a.srcTime);
+          const frac = span < 1e-6 ? 0 : Math.abs(clampedSrc - a.srcTime) / span;
           return entry.outStart + a.outLocal + (b.outLocal - a.outLocal) * frac;
         }
       }

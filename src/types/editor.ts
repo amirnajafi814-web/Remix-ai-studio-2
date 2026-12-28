@@ -42,7 +42,17 @@ export type TransitionId =
   | "whip_left"
   | "whip_right"
   | "light_leak"
-  | "glitch";
+  | "glitch"
+  | "page_curl"
+  | "circular_reveal"
+  | "radial_wipe"
+  | "zoom_blur"
+  | "split_screen"
+  | "morph"
+  | "smooth_warp"
+  | "film_burn"
+  | "liquid"
+  | "perspective";
 
 export type SfxId =
   | "whoosh"
@@ -65,7 +75,45 @@ export type SfxId =
   | "crowd_cheer"
   | "typewriter"
   | "rewind"
+  | "laugh_track"
+  | "gasp_shock"
+  | "mario_lose_retro"
+  | "whistle_ref"
+  | "goal_horn"
+  | "sad_fail_buzz"
+  | "bonk_hit"
+  | "punch_hit"
+  | "vinyl_stop"
+  | "airhorn"
+  | "camera_zoom"
+  | "coin_pickup"
+  | "victory_fanfare"
+  | "countdown_beep"
+  | "heartbeat"
+  | "censor_multi"
+  | "evil_laugh_synth"
+  | "whoosh_deep"
+  | "natural_applause"
+  | "footsteps_gravel"
+  | "door_knock"
+  | "page_flip"
+  | "camera_shutter_pro"
+  | "wind_gust"
+  | "synth"
   | "custom";
+
+export interface CustomSynthSfxSpec {
+  id: string;
+  name: string;
+  waveform: "sine" | "triangle" | "sawtooth" | "square";
+  startFreq: number; // Hz 40..2000
+  endFreq: number; // Hz 30..3000
+  duration: number; // seconds 0.08..4
+  noiseMix: number; // 0..1
+  filterFreq: number; // Hz 200..8000
+  repeatCount?: number; // 1..4
+  createdAt?: number;
+}
 
 export type MemeId =
   | "shocked_cat"
@@ -110,6 +158,71 @@ export type MemeId =
   | "stk_heart"
   | "stk_money"
   | "stk_star"
+  // Expanded categorized memes & animated stickers
+  | "fb_golazo"
+  | "fb_var"
+  | "fb_red_card"
+  | "fb_offside"
+  | "fb_penalty"
+  | "gm_headshot"
+  | "gm_clutch"
+  | "gm_noob"
+  | "gm_lag"
+  | "gm_victory"
+  | "gm_defeat"
+  | "rx_jawdrop"
+  | "rx_cringe"
+  | "rx_bigbrain"
+  | "rx_plot_twist"
+  | "ch_impossible"
+  | "ch_round_final"
+  | "ch_fail_count"
+  | "ch_win_streak"
+  | "an_laugh_face"
+  | "an_shock_face"
+  | "an_fire_ring"
+  | "an_sparkle_wow"
+  | "an_arrow_right"
+  | "an_arrow_down"
+  | "an_circle_focus"
+  | "an_bang_comic"
+  | "an_pow_comic"
+  | "an_question_mark"
+  | "fa_ajab"
+  | "fa_ya_ali"
+  | "fa_bah_bah"
+  | "fa_natoonestam"
+  | "fa_chera"
+  | "fa_berim"
+  | "en_wait_a_minute"
+  | "en_oof"
+  | "en_no_way"
+  | "en_pog"
+  | "en_big_w"
+  | "en_big_l"
+  | "rx_angry_steam"
+  | "rx_disappointed"
+  | "rx_cry_rain"
+  | "rx_laugh_tears"
+  | "fb_hattrick"
+  | "fb_save_pro"
+  | "gm_respawn"
+  | "gm_boss_music"
+  // Iranian & Foreign funny photo memes + animated GIF-style memes
+  | "ir_tea_drama"
+  | "ir_tahdig_king"
+  | "ir_taxi_math"
+  | "en_this_is_fine"
+  | "en_skeleton_wait"
+  | "en_sigma_hero"
+  | "ir_gif_salam"
+  | "ir_gif_khoobe"
+  | "ir_gif_vaghean"
+  | "ir_gif_bodo"
+  | "en_gif_mindblown"
+  | "en_gif_nope"
+  | "en_gif_bruh_spin"
+  | "en_gif_sheesh"
   | "custom";
 
 export type OverlayAnimationId =
@@ -121,8 +234,14 @@ export type OverlayAnimationId =
   | "scale_zoom"
   | "slide_up"
   | "slide_left"
+  | "slide_right"
+  | "slide_down"
   | "slide"
-  | "fade";
+  | "fade"
+  | "rotate_3d"
+  | "typewriter"
+  | "word_by_word"
+  | "combo_epic";
 
 export type MemeAnimation = OverlayAnimationId;
 
@@ -144,7 +263,14 @@ export type TextStyleId =
   | "neon_glow"
   | "comic_burst"
   | "handwritten_tag"
-  | "breaking_news";
+  | "breaking_news"
+  | "text_3d"
+  | "gradient_pop"
+  | "outlined_shadow"
+  | "glass_card"
+  | "metallic_chrome"
+  | "embossed"
+  | "animated_bg";
 
 export type AspectRatio = "16:9" | "9:16" | "1:1";
 
@@ -154,7 +280,13 @@ export type ChannelModeId =
   | "eating"
   | "jokes"
   | "shopping"
-  | "dubbing";
+  | "dubbing"
+  | "vlog"
+  | "reaction"
+  | "podcast"
+  | "tech"
+  | "horror"
+  | "cooking";
 
 export type SegmentCategory =
   | "goal"
@@ -204,7 +336,7 @@ export type FacecamPosition =
   | "bottom-right"
   | "bottom-left";
 
-export type FacecamShape = "rounded" | "circle";
+export type FacecamShape = "rounded" | "circle" | "vertical" | "square" | "frameless";
 
 export type CameraMode =
   | "pip"
@@ -216,12 +348,24 @@ export interface FacecamConfig {
   enabled: boolean;
   position: FacecamPosition;
   shape: FacecamShape;
-  size: number; // 0.16..0.38 of frame width
+  size: number; // 0.16..0.5 of frame width
   offsetSeconds: number; // sync adjustment relative to main video
   mirror: boolean;
   border: boolean;
   volume: number; // facecam voice volume (0..1.5)
   gameplayVolume?: number; // gameplay audio volume (0..1)
+  // Extended Facecam studio options (all optional for full backward compatibility)
+  customX?: number; // 0..1 optional fine anchor X
+  customY?: number; // 0..1 optional fine anchor Y
+  useCustomPosition?: boolean;
+  marginPct?: number; // 0.01..0.12 edge padding fraction
+  zoom?: number; // 1.0..2.2 inner facecam zoom
+  opacity?: number; // 0.25..1.0
+  borderColor?: string;
+  borderWidth?: number; // 0..12 px
+  shadowStrength?: number; // 0..1
+  noiseReduction?: number; // 0..1 DSP voice cleanup
+  voiceBoost?: boolean; // emphasize speech frequencies via DSP
 }
 
 export type CameraTrackMode = "follow_subject" | "auto_reframe" | "lock_zoom";
@@ -245,6 +389,85 @@ export interface CameraTrackingConfig {
 
 export type PerformanceProfile = "balanced" | "lite" | "high";
 
+export interface ColorAdjustments {
+  brightness?: number; // -100..100 (0 = default)
+  contrast?: number; // -100..100
+  saturation?: number; // -100..100
+  exposure?: number; // -100..100
+  temperature?: number; // -100 (cool) .. 100 (warm)
+  tint?: number; // -100 (green) .. 100 (magenta)
+  highlights?: number; // -100..100
+  shadows?: number; // -100..100
+  sharpen?: number; // 0..100
+  blur?: number; // 0..20 px
+  vignette?: number; // 0..100
+}
+
+export interface ClipCrop {
+  top: number; // 0..0.45
+  right: number; // 0..0.45
+  bottom: number; // 0..0.45
+  left: number; // 0..0.45
+}
+
+export type ClipBlendMode =
+  | "source-over"
+  | "multiply"
+  | "screen"
+  | "overlay"
+  | "darken"
+  | "lighten"
+  | "color-dodge"
+  | "hard-light"
+  | "soft-light"
+  | "difference";
+
+export type MaskShape =
+  | "none"
+  | "circle"
+  | "ellipse"
+  | "rect"
+  | "rounded_rect"
+  | "heart"
+  | "split_h"
+  | "split_v";
+
+export interface MaskConfig {
+  shape: MaskShape;
+  x: number; // 0..1 center
+  y: number; // 0..1 center
+  scale: number; // 0.25..1.5
+  feather: number; // 0..1
+  invert?: boolean;
+}
+
+export interface ChromaKeyConfig {
+  enabled: boolean;
+  colorHex: string; // e.g. "#00ff00"
+  similarity: number; // 0.05..0.65
+  smoothness: number; // 0.02..0.4
+  spillSuppress?: boolean;
+}
+
+export interface StabilizationConfig {
+  enabled: boolean;
+  strength: number; // 0..1
+  cropMargin: number; // 1.0..1.2
+}
+
+export type AudioSeparationMode = "none" | "vocal_boost" | "instrumental_cut";
+
+export interface AudioEffectsConfig {
+  volume?: number; // 0..2
+  fadeIn?: number; // seconds
+  fadeOut?: number; // seconds
+  muted?: boolean;
+  noiseReduction?: number; // 0..1 (DSP HPF/LPF/gate)
+  ducking?: boolean;
+  duckingAmount?: number; // 0..0.9
+  separationMode?: AudioSeparationMode;
+}
+
 export interface VideoSegment {
   id: string;
   start: number; // source time seconds
@@ -264,6 +487,151 @@ export interface VideoSegment {
   cameraTrack?: CameraTrackingConfig;
   order?: number; // explicit playback order; lower plays first
   protected?: boolean; // locked against AI deletion/modification
+  // Pro editing extensions (all optional for full backward compatibility)
+  color?: ColorAdjustments;
+  crop?: ClipCrop;
+  scaleX?: number; // 0.3..2.5
+  scaleY?: number; // 0.3..2.5
+  rotation?: number; // degrees -180..180
+  flipH?: boolean;
+  flipV?: boolean;
+  opacity?: number; // 0..1
+  blendMode?: ClipBlendMode;
+  mask?: MaskConfig;
+  chromaKey?: ChromaKeyConfig;
+  stabilization?: StabilizationConfig;
+  reversed?: boolean;
+  freezeFrame?: boolean;
+  freezeAt?: number; // source time to hold when freezeFrame is true
+  smoothSlowMo?: boolean; // frame-blend ghosting for slow speed
+  audioFx?: AudioEffectsConfig;
+  sourceLabel?: string; // custom label when replaced
+  bgRemoval?: BackgroundRemovalConfig;
+}
+
+export interface BackgroundRemovalConfig {
+  enabled: boolean;
+  mode: "edge_matte" | "chroma_plus";
+  tolerance: number; // 10..120 RGB Euclidean distance threshold
+  feather: number; // 0..40 soft edge transition
+  replaceMode: "transparent" | "blur" | "color" | "gradient" | "image";
+  bgColor?: string;
+  bgColorEnd?: string;
+  bgImageUrl?: string; // preset studio scene or uploaded virtual background
+  manualMaskDataUrl?: string; // low-res PNG brush map: Red=Erase, Green=Keep
+  targetColorHex?: string; // optional seed override for chroma_plus
+  edgeBias?: number; // 0..1 preserve center subject
+}
+
+export type AevfxKind =
+  | "liquid_glass"
+  | "light_sweep"
+  | "ground_shadow_3d"
+  | "camera_perspective_3d"
+  | "motion_tracking_hud"
+  | "text_extrusion_3d"
+  | "hologram"
+  | "portal"
+  | "energy"
+  | "particles_pro"
+  | "liquid_distortion"
+  | "clone_echo"
+  | "parallax_3d"
+  | "object_attachment"
+  | "cinematic_reveal"
+  | "deep_glow"
+  | "long_shadow"
+  | "motion_blur_pro"
+  | "chromatic_aberration"
+  | "turbulent_displace"
+  | "displacement_map"
+  | "cc_light_sweep"
+  | "gaussian_blur"
+  | "roughen_edges"
+  | "echo_trail"
+  | "fractal_noise"
+  | "radial_blur"
+  | "eye_trace";
+
+export type AevfxCategory =
+  | "light_cinematic"
+  | "depth_3d"
+  | "energy_magic"
+  | "distort_texture"
+  | "motion_track";
+
+export interface AevfxKeyframe {
+  offset: number; // 0..1 normalized within clip duration
+  intensity?: number;
+  x?: number; // 0..1
+  y?: number; // 0..1
+  scale?: number; // 0.3..2.5
+  angle?: number; // -180..180
+}
+
+export interface AevfxClip {
+  id: string;
+  trackId?: string;
+  kind: AevfxKind;
+  label: string;
+  start: number;
+  end: number;
+  enabled: boolean;
+  intensity: number; // 0.1..2.0
+  speed: number; // 0.2..3.0
+  color: string;
+  secondaryColor?: string;
+  angle: number; // -180..180 degrees
+  x: number; // 0..1
+  y: number; // 0..1
+  scale: number; // 0.3..2.5
+  radius?: number; // 0.1..1
+  feather?: number; // 0..1
+  blendMode?: ClipBlendMode;
+  attachToTrack?: boolean;
+  text?: string; // optional label used by 3D/glass/reveal text effects
+  keyframes?: AevfxKeyframe[];
+}
+
+export interface AevfxPreset {
+  id: string;
+  name: string;
+  kind: AevfxKind;
+  createdAt: number;
+  params: Omit<AevfxClip, "id" | "trackId" | "start" | "end" | "label" | "enabled">;
+}
+
+export interface AiConflictWarning {
+  id: string;
+  reason: string;
+  existingItem: string;
+  proposedAction: string;
+  question: string;
+}
+
+export interface AiEditVariant {
+  id: string;
+  title: string;
+  description: string;
+  styleTag: string;
+  musicMood?: string;
+  reasoning: string;
+  segments: VideoSegment[];
+  sfxEvents: SfxEvent[];
+  memeEvents: MemeEvent[];
+  textOverlays: TextOverlay[];
+  animatedOverlays?: AnimatedOverlayClip[];
+  aevfxClips?: AevfxClip[];
+  imageSuggestions?: ImageSuggestion[];
+}
+
+export interface AiDirectorPlan {
+  prompt: string;
+  summary: string;
+  detectedMoments?: Array<{ time: number; label: string; mood: string }>;
+  conflicts: AiConflictWarning[];
+  variants: AiEditVariant[];
+  createdAt: number;
 }
 
 export type TimelineTrackKind =
@@ -327,7 +695,14 @@ export type AnimatedOverlayKind =
   | "cartoon_burst"
   | "arrow_pointer"
   | "highlight_circle"
-  | "highlight_box";
+  | "highlight_box"
+  | "goal_our_team"
+  | "goal_opponent"
+  | "var_check"
+  | "red_card_flash"
+  | "trophy_rain"
+  | "gaming_killfeed"
+  | "comic_shock_lines";
 
 export interface AnimatedOverlayClip {
   id: string;
@@ -345,6 +720,7 @@ export interface AnimatedOverlayClip {
   rotation?: number; // degrees
   targetX?: number; // optional target X for arrow_pointer
   targetY?: number; // optional target Y for arrow_pointer
+  attachToTrack?: boolean;
 }
 
 export interface FxLayerClip {
@@ -381,6 +757,11 @@ export interface AudioClip {
   muted?: boolean;
   mediaRefId?: string; // OPFS media reference key
   objectUrl?: string; // ephemeral in-memory playback URL (never persisted)
+  noiseReduction?: number; // 0..1
+  ducking?: boolean;
+  duckingAmount?: number; // 0..0.9
+  separationMode?: AudioSeparationMode;
+  extractedFromVideo?: boolean;
 }
 
 export interface CustomSfxAsset {
@@ -404,6 +785,7 @@ export interface SfxEvent {
   durationScale?: number; // 0.5..2.0 multiplier for procedural SFX duration
   customAudioRefId?: string; // links to CustomSfxAsset.id
   customAudioUrl?: string; // ephemeral blob/object URL
+  synthSpec?: CustomSynthSfxSpec; // used when sfxId === "synth"
 }
 
 export interface MemeEvent {
@@ -423,6 +805,7 @@ export interface MemeEvent {
   motionKeyframes?: MotionKeyframe[];
   customImageUrl?: string;
   trackId?: string;
+  attachToTrack?: boolean;
 }
 
 export interface TextOverlay {
@@ -442,6 +825,18 @@ export interface TextOverlay {
   animIntensity?: number; // 0.3..1.8
   rotation?: number; // degrees
   motionKeyframes?: MotionKeyframe[];
+  // Advanced typography options
+  fontFamily?: string;
+  shadowColor?: string;
+  shadowBlur?: number; // 0..40
+  strokeColor?: string;
+  strokeWidth?: number; // 0..12
+  bgColor?: string;
+  gradientTo?: string;
+  animSpeed?: number; // 0.4..2.5
+  opacity?: number; // 0.1..1
+  attachToTrack?: boolean;
+  aevfxStyle?: "none" | "liquid_glass" | "light_sweep" | "ground_shadow_3d" | "camera_perspective_3d" | "text_extrusion_3d" | "long_shadow" | "deep_glow" | "cinematic_reveal" | "hologram" | "roughen_edges";
 }
 
 export type PhotoAssetRole = "host" | "friend" | "topic";
@@ -497,6 +892,7 @@ export interface EditorState {
   fxClips?: FxLayerClip[];
   transitionClips?: TransitionClip[];
   customSfxAssets?: CustomSfxAsset[];
+  aevfxClips?: AevfxClip[];
 }
 
 export type EditingStylePresetId =
@@ -746,4 +1142,174 @@ export interface ProjectBackupFile {
   };
   snapshots?: ProjectSnapshot[];
 }
+
+// ============================================================
+// Part 2: AI Shorts Maker Types
+// ============================================================
+export type ShortsStyleId =
+  | "funny"
+  | "exciting"
+  | "reaction"
+  | "twist"
+  | "dialogue"
+  | "fast_viral";
+
+export interface ShortsClipCut {
+  start: number;
+  end: number;
+  label?: string;
+  speed?: number;
+  speedRampPreset?: SpeedRampPresetId;
+  effect?: EffectId;
+  zoomLevel?: number;
+  freezeFrame?: boolean;
+  cameraMode?: CameraMode;
+}
+
+export interface ShortsOverlaySuggestion {
+  timeOffset: number; // relative seconds from start of Short
+  duration: number;
+  text: string;
+  style?: TextStyleId;
+}
+
+export interface ShortsMemeSuggestion {
+  timeOffset: number;
+  duration: number;
+  memeId: MemeId;
+  caption: string;
+}
+
+export interface ShortsSfxSuggestion {
+  timeOffset: number;
+  sfxId: SfxId;
+  label: string;
+  volume?: number;
+}
+
+export interface ShortsCandidate {
+  id: string;
+  title: string;
+  hookLine: string;
+  style: ShortsStyleId;
+  reason: string;
+  start: number;
+  end: number;
+  targetDuration: number;
+  cropFocusX: number; // 0..1 vertical 9:16 crop center
+  cropFocusY: number; // 0..1
+  musicMood: string;
+  estimatedScore: number; // 0..100 honest heuristic estimate
+  status: "pending" | "approved" | "rejected";
+  cuts: ShortsClipCut[];
+  captions: ShortsOverlaySuggestion[];
+  memes: ShortsMemeSuggestion[];
+  sfx: ShortsSfxSuggestion[];
+}
+
+// ============================================================
+// Part 3: AI Hook & Retention Studio Types
+// ============================================================
+export type HookCategory =
+  | "comedy"
+  | "challenge"
+  | "football_gaming"
+  | "curiosity"
+  | "dramatic"
+  | "direct_value";
+
+export interface HookSuggestion {
+  id: string;
+  category: HookCategory;
+  text: string;
+  onScreenText: string;
+  groundedReason: string;
+  sourceTime: number;
+  teaserDuration: number;
+  recommendedStyle: IntroStyleId;
+  noSpoilerSafe: boolean;
+}
+
+export type IntroStyleId =
+  | "comedy"
+  | "energetic"
+  | "cinematic"
+  | "mysterious"
+  | "gaming_football"
+  | "fast_viral";
+
+export interface IntroTeaserBeat {
+  start: number;
+  end: number;
+  label: string;
+  effect: EffectId;
+  speedRampPreset: SpeedRampPresetId;
+  sfxId: SfxId;
+  memeId?: MemeId;
+}
+
+export interface HookIntroPlan {
+  hookId: string;
+  hookText: string;
+  style: IntroStyleId;
+  totalDuration: number;
+  musicMood: string;
+  beats: IntroTeaserBeat[];
+  onScreenHook: string;
+}
+
+export interface RetentionDropPoint {
+  id: string;
+  time: number;
+  endTime: number;
+  severity: "low" | "medium" | "high";
+  reason: string;
+  fixType: "cut" | "zoom" | "meme" | "sfx" | "pace" | "caption" | "suspense";
+  suggestion: string;
+  suggestedText?: string;
+  suggestedMemeId?: MemeId;
+  suggestedSfxId?: SfxId;
+  applied?: boolean;
+}
+
+export interface RetentionBridgePhrase {
+  id: string;
+  time: number;
+  text: string;
+  paysOffAt: number;
+  reason: string;
+  applied?: boolean;
+}
+
+export interface RetentionCriterionScore {
+  id: string;
+  label: string;
+  score: number; // 0..100 estimated
+  note: string;
+}
+
+export interface RealYouTubeAnalyticsInput {
+  source: "manual" | "csv" | "json";
+  averageViewDurationSec?: number;
+  averagePercentViewed?: number;
+  first30sRetentionPct?: number;
+  curvePoints?: Array<{ pctTime: number; retentionPct: number }>;
+  notes?: string;
+}
+
+export interface RetentionReport {
+  isEstimated: true;
+  overallEstimatedScore: number; // 0..100
+  summary: string;
+  criteria: RetentionCriterionScore[];
+  curve: Array<{ time: number; retentionPct: number }>;
+  hooks: HookSuggestion[];
+  introPlans: HookIntroPlan[];
+  dropPoints: RetentionDropPoint[];
+  bridges: RetentionBridgePhrase[];
+  actionableFixes: string[];
+  realAnalytics?: RealYouTubeAnalyticsInput;
+  createdAt: number;
+}
+
 

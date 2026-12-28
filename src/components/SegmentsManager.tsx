@@ -3,11 +3,15 @@ import {
   ArrowDown,
   ArrowUp,
   CheckCircle2,
+  Copy,
   Lock,
   LockOpen,
   Play,
   Plus,
+  RefreshCw,
+  Rewind,
   RotateCcw,
+  Snowflake,
   Trash2,
   TrendingUp,
 } from "lucide-react";
@@ -60,6 +64,11 @@ interface SegmentsManagerProps {
   onOpenSpeedRamp?: (id: string) => void;
   onToggleProtect?: (id: string) => void;
   onMoveSegment?: (id: string, direction: "up" | "down") => void;
+  onDuplicateSegment?: (id: string) => void;
+  onFreezeFrameSegment?: (id: string) => void;
+  onToggleReverseSegment?: (id: string) => void;
+  onReplaceSegmentMedia?: (id: string) => void;
+  onRippleDeleteSegment?: (id: string) => void;
 }
 
 type StatusFilter = "all" | "kept" | "removed";
@@ -80,6 +89,11 @@ export function SegmentsManager({
   onOpenSpeedRamp,
   onToggleProtect,
   onMoveSegment,
+  onDuplicateSegment,
+  onFreezeFrameSegment,
+  onToggleReverseSegment,
+  onReplaceSegmentMedia,
+  onRippleDeleteSegment,
 }: SegmentsManagerProps) {
   const modeCategories = useMemo(
     () => getCategoriesForMode(channelMode),
@@ -379,10 +393,23 @@ export function SegmentsManager({
                     {seg.speedRamp?.enabled && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="font-mono-num text-amber-300">
-                          رمپ {getSegmentSpeedSummary(seg)}
+                        <span className="text-amber-300">
+                          رمپ{" "}
+                          <span className="font-mono-num">
+                            {getSegmentSpeedSummary(seg)}
+                          </span>
                         </span>
                       </>
+                    )}
+                    {seg.freezeFrame && (
+                      <span className="px-1 py-0.2 rounded bg-cyan-500/20 text-cyan-200 text-[10px]">
+                        فریز
+                      </span>
+                    )}
+                    {seg.reversed && (
+                      <span className="px-1 py-0.2 rounded bg-fuchsia-500/20 text-fuchsia-200 text-[10px]">
+                        معکوس
+                      </span>
                     )}
                   </div>
                 </div>
@@ -464,6 +491,84 @@ export function SegmentsManager({
                       <span className="hidden sm:inline">
                         {getSegmentSpeedSummary(seg)}
                       </span>
+                    </button>
+                  )}
+
+                  {onDuplicateSegment && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDuplicateSegment(seg.id);
+                      }}
+                      className="hidden md:inline-flex p-2 text-slate-300 hover:text-amber-300 bg-white/[0.05] hover:bg-white/[0.1] rounded-lg cursor-pointer"
+                      title="کپی / تکثیر این بخش"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
+                  {onFreezeFrameSegment && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onFreezeFrameSegment(seg.id);
+                      }}
+                      className={`hidden md:inline-flex p-2 rounded-lg cursor-pointer ${
+                        seg.freezeFrame
+                          ? "bg-cyan-500/25 text-cyan-200 border border-cyan-500/40"
+                          : "bg-white/[0.05] text-slate-300 hover:text-cyan-300 hover:bg-white/[0.1]"
+                      }`}
+                      title="فریز فریم"
+                    >
+                      <Snowflake className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
+                  {onToggleReverseSegment && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleReverseSegment(seg.id);
+                      }}
+                      className={`hidden md:inline-flex p-2 rounded-lg cursor-pointer ${
+                        seg.reversed
+                          ? "bg-fuchsia-500/25 text-fuchsia-200 border border-fuchsia-500/40"
+                          : "bg-white/[0.05] text-slate-300 hover:text-fuchsia-300 hover:bg-white/[0.1]"
+                      }`}
+                      title="پخش معکوس (Reverse)"
+                    >
+                      <Rewind className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
+                  {onReplaceSegmentMedia && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onReplaceSegmentMedia(seg.id);
+                      }}
+                      className="hidden lg:inline-flex p-2 text-slate-300 hover:text-sky-300 bg-white/[0.05] hover:bg-white/[0.1] rounded-lg cursor-pointer"
+                      title="جایگزینی عنوان/منبع"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
+                  {onRippleDeleteSegment && segments.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRippleDeleteSegment(seg.id);
+                      }}
+                      className="hidden lg:inline-flex p-2 text-red-300/80 hover:text-red-200 bg-red-500/10 hover:bg-red-500/20 rounded-lg cursor-pointer"
+                      title="حذف کامل (Ripple Delete)"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   )}
 

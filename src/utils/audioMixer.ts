@@ -63,21 +63,152 @@ async function safeDecodeAudio(
   }
 }
 
+function createReversedSubBuffer(
+  ctx: BaseAudioContext,
+  buffer: AudioBuffer,
+  srcStart: number,
+  srcEnd: number
+): AudioBuffer | null {
+  const sr = buffer.sampleRate;
+  const s0 = Math.max(0, Math.min(buffer.length, Math.floor(srcStart * sr)));
+  const s1 = Math.max(0, Math.min(buffer.length, Math.floor(srcEnd * sr)));
+  const len = s1 - s0;
+  if (len <= 64) return null;
+  const rev = ctx.createBuffer(buffer.numberOfChannels, len, sr);
+  for (let c = 0; c < buffer.numberOfChannels; c++) {
+    const srcData = buffer.getChannelData(c);
+    const dstData = rev.getChannelData(c);
+    for (let i = 0; i < len; i++) {
+      dstData[i] = srcData[s1 - 1 - i];
+    }
+  }
+  return rev;
+}
+
 /**
- * Schedules a decoded AudioBuffer across an edited segment honoring speed or speed ramps
- * by slicing into short constant-rate grains so audio stays locked to video frames.
+ * Applies a Mid/Side DSP matrix onto a stereo AudioBuffer for lightweight vocal-boost or instrumental-cut.
+ * Note: This is a classic stereo DSP approximation, NOT neural AI stem separation.
+ */
+function applyStereoSeparationFilter(
+  ctx: BaseAudioContext,
+  buffer: AudioBuffer,
+  mode: "none" | "vocal_boost" | "instrumental_cut"
+): AudioBuffer {
+  if (mode === "none" || buffer.numberOfChannels < 2) return buffer;
+  const out = ctx.createBuffer(2, buffer.length, buffer.sampleRate);
+  const L = buffer.getChannelData(0);
+  const R = buffer.getChannelData(1);
+  const oL = out.getChannelData(0);
+  const oR = out.getChannelData(1);
+  for (let i = 0; i < buffer.length; i++) {
+    const mid = (L[i] + R[i]) * 0.5;
+    const side = (L[i] - R[i]) * 0.5;
+    if (mode === "vocal_boost") {
+      // Emphasize center-panned speech/vocals, attenuate wide stereo bed
+      oL[i] = mid * 1.12 + side * 0.28;
+      oR[i] = mid * 1.12 - side * 0.28;
+    } else {
+      // Suppress center-panned vocals, preserve stereo music/ambient bed
+      oL[i] = side * 1.25 + mid * 0.14;
+      oR[i] = -side * 1.25 + mid * 0.14;
+    }
+  }
+  return out;
+}
+
+/**
+ * Connects a lightweight DSP noise reduction chain (high-pass rumble cut + low-pass hiss cut + gentle compression).
+ */
+function buildAudioDspChain(
+  ctx: BaseAudioContext,
+  input: AudioNode,
+  destination: AudioNode,
+  noiseReduction = 0
+): AudioNode {
+  const nr = Math.max(0, Math.min(1, noiseReduction || 0));
+  if (nr <= 0.02) {
+    input.connect(destination);
+    return destination;
+  }
+  const hpf = ctx.createBiquadFilter();
+  hpf.type = "highpass";
+  hpf.frequency.value = 65 + nr * 110; // 65..175 Hz
+  hpf.Q.value = 0.7;
+
+  const lpf = ctx.createBiquadFilter();
+  lpf.type = "lowpass";
+  lpf.frequency.value = 14000 - nr * 6500; // 14k..7.5k Hz
+  lpf.Q.value = 0.7;
+
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -24 - nr * 10;
+  comp.knee.value = 12;
+  comp.ratio.value = 2.5 + nr * 3.5;
+  comp.attack.value = 0.006;
+  comp.release.value = 0.12;
+
+  input.connect(hpf);
+  hpf.connect(lpf);
+  lpf.connect(comp);
+  comp.connect(destination);
+  return comp;
+}
+
+/**
+ * Schedules a decoded AudioBuffer across an edited segment honoring speed, speed ramps,
+ * reverse playback, freeze-frame muting, fades, noise reduction, and stereo separation mode.
  */
 function scheduleSegmentAudioBuffer(
   offline: OfflineAudioContext,
   buffer: AudioBuffer,
   entry: OutputTimelineEntry,
   gainValue: number,
-  sourceOffset = 0
+  sourceOffset = 0,
+  masterNoiseReduction = 0
 ) {
-  if (gainValue <= 0.001) return;
+  const fx = entry.segment.audioFx;
+  if (fx?.muted || entry.segment.freezeFrame) return;
+  const segVol = fx?.volume ?? 1;
+  const finalGain = Math.max(0, Math.min(2, gainValue * segVol));
+  if (finalGain <= 0.001) return;
+
   const gainNode = offline.createGain();
-  gainNode.gain.value = Math.max(0, Math.min(1.5, gainValue));
-  gainNode.connect(offline.destination);
+  const outStart = entry.outStart;
+  const outDurTotal = Math.max(0.05, entry.outDuration);
+  const fadeIn = Math.min(outDurTotal * 0.45, Math.max(0, fx?.fadeIn || 0));
+  const fadeOut = Math.min(outDurTotal * 0.45, Math.max(0, fx?.fadeOut || 0));
+  if (fadeIn > 0.02) {
+    gainNode.gain.setValueAtTime(0.001, outStart);
+    gainNode.gain.linearRampToValueAtTime(finalGain, outStart + fadeIn);
+  } else {
+    gainNode.gain.setValueAtTime(finalGain, outStart);
+  }
+  if (fadeOut > 0.02) {
+    gainNode.gain.setValueAtTime(finalGain, Math.max(outStart, outStart + outDurTotal - fadeOut));
+    gainNode.gain.linearRampToValueAtTime(0.001, outStart + outDurTotal);
+  }
+
+  const combinedNr = Math.max(fx?.noiseReduction || 0, masterNoiseReduction || 0);
+  buildAudioDspChain(offline, gainNode, offline.destination, combinedNr);
+
+  const processedBuffer =
+    fx?.separationMode && fx.separationMode !== "none"
+      ? applyStereoSeparationFilter(offline, buffer, fx.separationMode)
+      : buffer;
+
+  if (entry.segment.reversed) {
+    const srcStart = Math.max(0, entry.segment.start + sourceOffset);
+    const srcEnd = Math.min(processedBuffer.duration, entry.segment.end + sourceOffset);
+    const revBuf = createReversedSubBuffer(offline, processedBuffer, srcStart, srcEnd);
+    if (!revBuf) return;
+    const speed = Math.max(0.25, Math.min(4, entry.segment.speed || 1));
+    const src = offline.createBufferSource();
+    src.buffer = revBuf;
+    src.playbackRate.value = speed;
+    src.connect(gainNode);
+    src.start(outStart, 0, Math.min(revBuf.duration, Math.max(0.05, entry.outDuration * speed)));
+    return;
+  }
 
   const samples = entry.samples;
   const hasRamp = Boolean(entry.segment.speedRamp?.enabled);
@@ -85,16 +216,22 @@ function scheduleSegmentAudioBuffer(
   if (!hasRamp) {
     const speed = Math.max(0.25, Math.min(4, entry.segment.speed || 1));
     const srcStart = entry.segment.start + sourceOffset;
-    if (srcStart >= buffer.duration || srcStart + (entry.segment.end - entry.segment.start) <= 0) {
+    if (
+      srcStart >= processedBuffer.duration ||
+      srcStart + (entry.segment.end - entry.segment.start) <= 0
+    ) {
       return;
     }
     const clampedStart = Math.max(0, srcStart);
     const delayWithinOut = clampedStart > srcStart ? (clampedStart - srcStart) / speed : 0;
-    const availSrcDur = Math.max(0, Math.min(buffer.duration, entry.segment.end + sourceOffset) - clampedStart);
+    const availSrcDur = Math.max(
+      0,
+      Math.min(processedBuffer.duration, entry.segment.end + sourceOffset) - clampedStart
+    );
     if (availSrcDur <= 0.02) return;
 
     const src = offline.createBufferSource();
-    src.buffer = buffer;
+    src.buffer = processedBuffer;
     src.playbackRate.value = speed;
     src.connect(gainNode);
     src.start(entry.outStart + delayWithinOut, clampedStart, availSrcDur);
@@ -109,12 +246,12 @@ function scheduleSegmentAudioBuffer(
     const srcDur = b.srcTime - a.srcTime;
     const outDur = b.outLocal - a.outLocal;
     if (srcDur <= 0.005 || outDur <= 0.005) continue;
-    if (srcStart < 0 || srcStart >= buffer.duration) continue;
+    if (srcStart < 0 || srcStart >= processedBuffer.duration) continue;
 
-    const clampedDur = Math.min(srcDur, buffer.duration - srcStart);
+    const clampedDur = Math.min(srcDur, processedBuffer.duration - srcStart);
     const sliceSpeed = Math.max(0.25, Math.min(4, srcDur / outDur));
     const src = offline.createBufferSource();
-    src.buffer = buffer;
+    src.buffer = processedBuffer;
     src.playbackRate.value = sliceSpeed;
     src.connect(gainNode);
     src.start(entry.outStart + a.outLocal, srcStart, clampedDur);
@@ -159,12 +296,32 @@ export async function mixExportAudioBuffer(
   const mainGain = (params.facecamConfig.gameplayVolume ?? 0.55) * mainTrackGain;
   const facecamGain = (params.facecamConfig.volume ?? 1) * facecamTrackGain;
   const facecamOffset = params.facecamConfig.offsetSeconds || 0;
+  const globalNoiseReduction = Math.max(0, Math.min(1, params.facecamConfig.noiseReduction ?? 0));
+
+  // Voice/main activity windows used for real Audio Ducking automation on background clips
+  const duckRanges = params.entries
+    .filter((e) => !e.segment.freezeFrame && !e.segment.audioFx?.muted)
+    .map((e) => ({ start: e.outStart, end: e.outEnd }));
 
   for (const entry of params.entries) {
     if (mainDecoded.buffer && entry.segment.camMode !== "facecam_full") {
-      scheduleSegmentAudioBuffer(offline, mainDecoded.buffer, entry, mainGain, 0);
+      scheduleSegmentAudioBuffer(
+        offline,
+        mainDecoded.buffer,
+        entry,
+        mainGain,
+        0,
+        globalNoiseReduction
+      );
     } else if (mainDecoded.buffer) {
-      scheduleSegmentAudioBuffer(offline, mainDecoded.buffer, entry, mainGain * 0.65, 0);
+      scheduleSegmentAudioBuffer(
+        offline,
+        mainDecoded.buffer,
+        entry,
+        mainGain * 0.65,
+        0,
+        globalNoiseReduction
+      );
     }
 
     if (
@@ -177,12 +334,13 @@ export async function mixExportAudioBuffer(
         facecamDecoded.buffer,
         entry,
         facecamGain,
-        facecamOffset
+        facecamOffset,
+        globalNoiseReduction
       );
     }
   }
 
-  // Schedule extra imported audio clips (music / voiceover) honoring track mute/solo & fade envelopes
+  // Schedule extra imported audio clips (music / voiceover / extracted audio) honoring track mute/solo, fades, ducking, noise reduction & separation
   if (params.audioClips && params.audioClips.length > 0 && params.resolveAudioClipBlob) {
     for (const clip of params.audioClips) {
       if (clip.muted || clip.volume <= 0.001) continue;
@@ -198,10 +356,14 @@ export async function mixExportAudioBuffer(
         const decoded = await safeDecodeAudio(blob, sampleRate);
         if (decoded.warning) warnings.push(decoded.warning);
         if (decoded.buffer) {
-          const trimStart = Math.max(0, Math.min(decoded.buffer.duration - 0.05, clip.trimStart || 0));
+          const buf =
+            clip.separationMode && clip.separationMode !== "none"
+              ? applyStereoSeparationFilter(offline, decoded.buffer, clip.separationMode)
+              : decoded.buffer;
+          const trimStart = Math.max(0, Math.min(buf.duration - 0.05, clip.trimStart || 0));
           const maxPlayable = Math.min(
-            clip.duration || decoded.buffer.duration - trimStart,
-            decoded.buffer.duration - trimStart,
+            clip.duration || buf.duration - trimStart,
+            buf.duration - trimStart,
             params.totalDuration - clip.start
           );
           if (maxPlayable > 0.05) {
@@ -210,19 +372,43 @@ export async function mixExportAudioBuffer(
             const g = offline.createGain();
             const fadeIn = Math.min(maxPlayable * 0.45, Math.max(0, clip.fadeIn || 0));
             const fadeOut = Math.min(maxPlayable * 0.45, Math.max(0, clip.fadeOut || 0));
-            if (fadeIn > 0.02) {
-              g.gain.setValueAtTime(0.001, outStart);
-              g.gain.linearRampToValueAtTime(targetGain, outStart + fadeIn);
-            } else {
+
+            if (clip.ducking && duckRanges.length > 0) {
+              const duckAmt = Math.max(0, Math.min(0.9, clip.duckingAmount ?? 0.55));
+              const step = 0.25;
               g.gain.setValueAtTime(targetGain, outStart);
+              for (let t = outStart; t <= outStart + maxPlayable; t += step) {
+                const insideVoice = duckRanges.some((r) => t >= r.start && t <= r.end);
+                const fadeMul =
+                  fadeIn > 0.02 && t - outStart < fadeIn
+                    ? Math.max(0.001, (t - outStart) / fadeIn)
+                    : fadeOut > 0.02 && outStart + maxPlayable - t < fadeOut
+                      ? Math.max(0.001, (outStart + maxPlayable - t) / fadeOut)
+                      : 1;
+                const val = Math.max(0.001, targetGain * (insideVoice ? 1 - duckAmt : 1) * fadeMul);
+                g.gain.linearRampToValueAtTime(val, t);
+              }
+            } else {
+              if (fadeIn > 0.02) {
+                g.gain.setValueAtTime(0.001, outStart);
+                g.gain.linearRampToValueAtTime(targetGain, outStart + fadeIn);
+              } else {
+                g.gain.setValueAtTime(targetGain, outStart);
+              }
+              if (fadeOut > 0.02) {
+                g.gain.setValueAtTime(targetGain, Math.max(outStart, outStart + maxPlayable - fadeOut));
+                g.gain.linearRampToValueAtTime(0.001, outStart + maxPlayable);
+              }
             }
-            if (fadeOut > 0.02) {
-              g.gain.setValueAtTime(targetGain, Math.max(outStart, outStart + maxPlayable - fadeOut));
-              g.gain.linearRampToValueAtTime(0.001, outStart + maxPlayable);
-            }
-            g.connect(offline.destination);
+
+            buildAudioDspChain(
+              offline,
+              g,
+              offline.destination,
+              Math.max(clip.noiseReduction || 0, globalNoiseReduction)
+            );
             const src = offline.createBufferSource();
-            src.buffer = decoded.buffer;
+            src.buffer = buf;
             src.connect(g);
             src.start(outStart, trimStart, maxPlayable);
           }
@@ -320,7 +506,8 @@ export async function mixExportAudioBuffer(
         sfx.sfxId,
         outTime,
         finalGain,
-        sfx.durationScale ?? 1
+        sfx.durationScale ?? 1,
+        sfx.synthSpec
       );
     }
   }

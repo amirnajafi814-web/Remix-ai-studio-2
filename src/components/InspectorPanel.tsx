@@ -1,8 +1,11 @@
 import {
   CheckCircle2,
+  Copy,
   Lock,
   LockOpen,
+  Rewind,
   RotateCcw,
+  Snowflake,
   Trash2,
   Volume2,
   XCircle,
@@ -10,17 +13,21 @@ import {
 import {
   EFFECT_PRESETS,
   FILTER_PRESETS,
+  FONT_FAMILY_PRESETS,
   MEME_PRESETS,
+  OVERLAY_ANIMATION_PRESETS,
   SFX_PRESETS,
   TEXT_COLOR_SWATCHES,
   TEXT_STYLE_PRESETS,
   TRANSITION_PRESETS,
 } from "../data/presets";
 import type {
+  CustomSynthSfxSpec,
   EffectId,
   FilterId,
   MemeAnimation,
   MemeEvent,
+  OverlayAnimationId,
   SelectionTarget,
   SfxEvent,
   SfxId,
@@ -41,9 +48,19 @@ interface InspectorPanelProps {
   textOverlays: TextOverlay[];
   onUpdateSegment: (id: string, patch: Partial<VideoSegment>) => void;
   onKeepOnlySegment: (id: string) => void;
+  onDuplicateSegment?: (id: string) => void;
+  onFreezeFrameSegment?: (id: string) => void;
+  onToggleReverseSegment?: (id: string) => void;
+  onRippleDeleteSegment?: (id: string) => void;
   onUpdateSfx: (id: string, patch: Partial<SfxEvent>) => void;
   onDeleteSfx: (id: string) => void;
-  onPlaySfx: (id: SfxId, volume?: number) => void;
+  onPlaySfx: (
+    id: SfxId,
+    volume?: number,
+    durationScale?: number,
+    customUrl?: string,
+    synthSpec?: CustomSynthSfxSpec
+  ) => void;
   onUpdateMeme: (id: string, patch: Partial<MemeEvent>) => void;
   onDeleteMeme: (id: string) => void;
   onUpdateText: (id: string, patch: Partial<TextOverlay>) => void;
@@ -59,6 +76,10 @@ export function InspectorPanel({
   textOverlays,
   onUpdateSegment,
   onKeepOnlySegment,
+  onDuplicateSegment,
+  onFreezeFrameSegment,
+  onToggleReverseSegment,
+  onRippleDeleteSegment,
   onUpdateSfx,
   onDeleteSfx,
   onPlaySfx,
@@ -172,6 +193,57 @@ export function InspectorPanel({
                 </>
               )}
             </button>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              {onDuplicateSegment && (
+                <button
+                  type="button"
+                  onClick={() => onDuplicateSegment(seg.id)}
+                  className="inline-flex items-center justify-center gap-1 py-1.5 text-[11px] bg-white/[0.05] hover:bg-white/[0.1] rounded-lg text-slate-200 cursor-pointer"
+                >
+                  <Copy className="w-3 h-3 text-amber-400" />
+                  تکثیر
+                </button>
+              )}
+              {onFreezeFrameSegment && (
+                <button
+                  type="button"
+                  onClick={() => onFreezeFrameSegment(seg.id)}
+                  className={`inline-flex items-center justify-center gap-1 py-1.5 text-[11px] rounded-lg cursor-pointer border ${
+                    seg.freezeFrame
+                      ? "bg-cyan-500/20 border-cyan-500/40 text-cyan-200"
+                      : "bg-white/[0.05] border-transparent text-slate-200 hover:bg-white/[0.1]"
+                  }`}
+                >
+                  <Snowflake className="w-3 h-3" />
+                  فریز فریم
+                </button>
+              )}
+              {onToggleReverseSegment && (
+                <button
+                  type="button"
+                  onClick={() => onToggleReverseSegment(seg.id)}
+                  className={`inline-flex items-center justify-center gap-1 py-1.5 text-[11px] rounded-lg cursor-pointer border ${
+                    seg.reversed
+                      ? "bg-fuchsia-500/20 border-fuchsia-500/40 text-fuchsia-200"
+                      : "bg-white/[0.05] border-transparent text-slate-200 hover:bg-white/[0.1]"
+                  }`}
+                >
+                  <Rewind className="w-3 h-3" />
+                  معکوس
+                </button>
+              )}
+              {onRippleDeleteSegment && segments.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => onRippleDeleteSegment(seg.id)}
+                  className="inline-flex items-center justify-center gap-1 py-1.5 text-[11px] bg-red-500/12 hover:bg-red-500/22 rounded-lg text-red-200 cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  Ripple Delete
+                </button>
+              )}
+            </div>
 
             <div className="pt-3 border-t border-white/[0.07]">
               <SpeedRampEditor
@@ -324,7 +396,15 @@ export function InspectorPanel({
 
             <button
               type="button"
-              onClick={() => onPlaySfx(sfx.sfxId, sfx.volume)}
+              onClick={() =>
+                onPlaySfx(
+                  sfx.sfxId,
+                  sfx.volume,
+                  sfx.durationScale ?? 1,
+                  sfx.customAudioUrl,
+                  sfx.synthSpec
+                )
+              }
               className="w-full inline-flex items-center justify-center gap-2 py-2 text-xs font-medium bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 border border-amber-500/30 rounded-lg cursor-pointer"
             >
               <Volume2 className="w-4 h-4" />
@@ -464,6 +544,16 @@ export function InspectorPanel({
                 className="w-full studio-slider"
               />
             </div>
+
+            <label className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.07] text-xs text-cyan-200 cursor-pointer">
+              <span>اتصال خودکار به ردیابی حرکت</span>
+              <input
+                type="checkbox"
+                checked={Boolean(meme.attachToTrack)}
+                onChange={(e) => onUpdateMeme(meme.id, { attachToTrack: e.target.checked })}
+                className="accent-cyan-400"
+              />
+            </label>
           </div>
         )}
 
@@ -610,6 +700,142 @@ export function InspectorPanel({
                 className="w-full studio-slider"
               />
             </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs text-slate-300">فونت (فارسی / انگلیسی)</label>
+              <select
+                value={txt.fontFamily || FONT_FAMILY_PRESETS[0].cssFamily}
+                onChange={(e) => onUpdateText(txt.id, { fontFamily: e.target.value })}
+                className="w-full px-2.5 py-2 text-xs bg-[#171B24] border border-white/[0.08] rounded-lg text-slate-100"
+              >
+                {FONT_FAMILY_PRESETS.map((fp) => (
+                  <option key={fp.id} value={fp.cssFamily}>
+                    {fp.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <label className="block text-[10px] text-slate-400">انیمیشن ورود</label>
+                <select
+                  value={txt.animIn || "pop"}
+                  onChange={(e) =>
+                    onUpdateText(txt.id, { animIn: e.target.value as OverlayAnimationId })
+                  }
+                  className="w-full px-2 py-1.5 text-[11px] bg-[#171B24] border border-white/[0.08] rounded-lg text-slate-100"
+                >
+                  {OVERLAY_ANIMATION_PRESETS.map((a) => (
+                    <option key={a.id} value={a.id}>{a.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="block text-[10px] text-slate-400">انیمیشن خروج</label>
+                <select
+                  value={txt.animOut || "fade"}
+                  onChange={(e) =>
+                    onUpdateText(txt.id, { animOut: e.target.value as OverlayAnimationId })
+                  }
+                  className="w-full px-2 py-1.5 text-[11px] bg-[#171B24] border border-white/[0.08] rounded-lg text-slate-100"
+                >
+                  {OVERLAY_ANIMATION_PRESETS.map((a) => (
+                    <option key={a.id} value={a.id}>{a.label}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <div className="flex justify-between text-[10px]">
+                  <span className="text-slate-400">ضخامت حاشیه</span>
+                  <span className="font-mono-num text-amber-300">{txt.strokeWidth ?? 0}px</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={10}
+                  step={1}
+                  value={txt.strokeWidth ?? 0}
+                  onChange={(e) =>
+                    onUpdateText(txt.id, { strokeWidth: Number(e.target.value) })
+                  }
+                  className="w-full studio-slider"
+                />
+              </div>
+              <div className="space-y-1">
+                <div className="flex justify-between text-[10px]">
+                  <span className="text-slate-400">محوی سایه</span>
+                  <span className="font-mono-num text-amber-300">{txt.shadowBlur ?? 10}px</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={40}
+                  step={2}
+                  value={txt.shadowBlur ?? 10}
+                  onChange={(e) =>
+                    onUpdateText(txt.id, { shadowBlur: Number(e.target.value) })
+                  }
+                  className="w-full studio-slider"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex justify-between text-xs">
+                <label className="text-slate-300">شفافیت متن</label>
+                <span className="font-mono-num text-amber-400">
+                  {Math.round((txt.opacity ?? 1) * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.15}
+                max={1}
+                step={0.05}
+                value={txt.opacity ?? 1}
+                onChange={(e) => onUpdateText(txt.id, { opacity: Number(e.target.value) })}
+                className="w-full studio-slider"
+              />
+            </div>
+
+            <div className="space-y-1.5 pt-2 border-t border-white/[0.07]">
+              <label className="block text-xs text-indigo-200">افکت سینمایی AE روی متن</label>
+              <select
+                value={txt.aevfxStyle || "none"}
+                onChange={(e) =>
+                  onUpdateText(txt.id, {
+                    aevfxStyle: e.target.value as TextOverlay["aevfxStyle"],
+                  })
+                }
+                className="w-full px-2.5 py-2 text-xs bg-[#171B24] border border-indigo-500/30 rounded-lg text-slate-100"
+              >
+                <option value="none">بدون افکت AE</option>
+                <option value="liquid_glass">شیشه مایع (Liquid Glass)</option>
+                <option value="light_sweep">عبور نور (Light Sweep)</option>
+                <option value="ground_shadow_3d">سایه زمین سه‌بعدی</option>
+                <option value="camera_perspective_3d">پرسپکتیو دوربین سه‌بعدی</option>
+                <option value="text_extrusion_3d">متن سه‌بعدی حجیم</option>
+                <option value="long_shadow">سایه کشیده (Long Shadow)</option>
+                <option value="deep_glow">درخشش عمیق (Deep Glow)</option>
+                <option value="cinematic_reveal">آشکارسازی سینمایی</option>
+                <option value="hologram">هولوگرام</option>
+                <option value="roughen_edges">لبه‌های زبر</option>
+              </select>
+            </div>
+
+            <label className="flex items-center justify-between gap-2 text-xs text-cyan-200 cursor-pointer">
+              <span>اتصال متن به ردیابی حرکت</span>
+              <input
+                type="checkbox"
+                checked={Boolean(txt.attachToTrack)}
+                onChange={(e) => onUpdateText(txt.id, { attachToTrack: e.target.checked })}
+                className="accent-cyan-400"
+              />
+            </label>
           </div>
         )}
       </div>

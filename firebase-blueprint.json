@@ -1,0 +1,158 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user profile owned strictly by the signed-in Google account.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document path ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Display name shown in the account modal."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Optional verified email address isolated strictly to the owner."
+        },
+        "photoURL": {
+          "type": "string",
+          "format": "uri",
+          "maxLength": 500,
+          "description": "Optional Google avatar URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp set at creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp refreshed on profile updates."
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "CloudProject": {
+      "title": "CloudProject",
+      "description": "Private video editor project metadata, timeline edits, and facecam settings (excluding binary media blobs).",
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Sanitized project ID matching the document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owning user."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Project title."
+        },
+        "channelMode": {
+          "type": "string",
+          "enum": ["football", "boardgame", "eating", "jokes", "shopping", "dubbing", "vlog", "reaction", "podcast", "tech", "horror", "cooking"],
+          "description": "Selected channel editing preset mode."
+        },
+        "aspectRatio": {
+          "type": "string",
+          "enum": ["16:9", "9:16", "1:1"],
+          "description": "Project canvas aspect ratio."
+        },
+        "targetMinutes": {
+          "type": "number",
+          "description": "Target export duration in minutes (0.5 to 180)."
+        },
+        "duration": {
+          "type": "number",
+          "description": "Timeline source duration in seconds (0 to 43200)."
+        },
+        "segmentCount": {
+          "type": "number",
+          "description": "Count of timeline video segments (0 to 5000)."
+        },
+        "version": {
+          "type": "number",
+          "description": "Schema version number (1 to 100)."
+        },
+        "isDemoMode": {
+          "type": "boolean",
+          "description": "Whether the project uses the built-in football demo canvas."
+        },
+        "isDemoFacecam": {
+          "type": "boolean",
+          "description": "Whether the facecam layer uses the demo avatar."
+        },
+        "facecamName": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional filename of the attached facecam video."
+        },
+        "facecamConfig": {
+          "type": "object",
+          "description": "Serializable facecam layout and audio cleanup settings map."
+        },
+        "editorState": {
+          "type": "object",
+          "description": "Serializable multi-track timeline edits map (ephemeral blob/data URLs stripped)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp set at creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp refreshed on save."
+        }
+      },
+      "required": [
+        "projectId",
+        "ownerId",
+        "name",
+        "channelMode",
+        "aspectRatio",
+        "targetMinutes",
+        "duration",
+        "segmentCount",
+        "version",
+        "isDemoMode",
+        "isDemoFacecam",
+        "facecamConfig",
+        "editorState",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile documents restricted strictly to the owning verified user."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/CloudProject" },
+      "description": "Private cloud-synced video editor projects belonging strictly to the parent user."
+    }
+  }
+}

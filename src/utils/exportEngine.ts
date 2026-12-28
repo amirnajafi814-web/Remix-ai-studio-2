@@ -984,6 +984,7 @@ async function exportWithWebCodecsMp4(
         animatedOverlays: p.editorState.animatedOverlays,
         fxClips: p.editorState.fxClips,
         transitionClips: p.editorState.transitionClips,
+        aevfxClips: p.editorState.aevfxClips,
       });
 
       const frame = new VideoFrame(exportCanvas, {
@@ -1312,6 +1313,7 @@ async function exportWithMediaRecorderFallback(
           animatedOverlays: p.editorState.animatedOverlays,
           fxClips: p.editorState.fxClips,
           transitionClips: p.editorState.transitionClips,
+          aevfxClips: p.editorState.aevfxClips,
         });
       }
 

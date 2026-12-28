@@ -4,6 +4,12 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
+import {
+  mapFriendlyAiError,
+  safeParseJsonObject,
+  sanitizeHookRetentionResponse,
+  sanitizeShortsList,
+} from "./src/utils/aiResponse.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -186,6 +192,12 @@ const AVAILABLE_CHANNEL_MODES = [
   "jokes",
   "shopping",
   "dubbing",
+  "vlog",
+  "reaction",
+  "podcast",
+  "tech",
+  "horror",
+  "cooking",
 ];
 
 const CHANNEL_MODE_HINTS: Record<string, string> = {
@@ -201,6 +213,18 @@ const CHANNEL_MODE_HINTS: Record<string, string> = {
     "سبک چالش «بهترین خرید با کمترین هزینه» با بودجه‌بندی، گشت‌وگذار سریع (رمپ flash_in یا montage)، مقایسه قیمت و فاکتورها با lower_third و معرفی برنده اقتصادی.",
   dubbing:
     "سبک دوبله خنده‌دار فیلم‌های کوتاه با فیلتر سینمایی، کادر letterbox، دیالوگ‌های کمدی، افکت صوتی boom/shutter، رمپ hero_slow روی اوج دیالوگ و پشت‌صحنه خنده در انتها.",
+  vlog:
+    "سبک ولاگ روزمره با ریتم روان، کات طبیعی، کوتاه کردن رفت‌وآمدهای تکراری با رمپ montage و نگه داشتن لحظات صمیمی و داستانی.",
+  reaction:
+    "سبک ری‌اکشن و کامنتری با تأکید روی واکنش چهره (pip_zoom/facecam_full)، فریز-فریم، بازپخش کوتاه و میم‌های بجا.",
+  podcast:
+    "سبک پادکست و گفتگو با تمرکز روی جملات طلایی، حذف تپق و مکث، کات‌های تمیز بدون اغراق در افکت و زیرنویس خوانا.",
+  tech:
+    "سبک تکنولوژی و بررسی با ادیت مینیمال، شروع سریع با نتیجه تست، تیترهای مشخصات lower_third و جمع‌بندی صریح.",
+  horror:
+    "سبک رازآلود و ترسناک با رنگ تیره، تعلیق حساب‌شده، مکث هدفمند قبل از پیچش داستان و پرهیز از میم‌های بی‌ربط.",
+  cooking:
+    "سبک آشپزی و تست غذا با نمایش نتیجه در ابتدا، تایم‌لپس منظم مراحل و واکنش واقعی هنگام تست طعم.",
 };
 
 const AVAILABLE_CAM_MODES = [
@@ -209,6 +233,175 @@ const AVAILABLE_CAM_MODES = [
   "facecam_full",
   "gameplay_full",
 ];
+
+const AVAILABLE_AEVFX = [
+  "liquid_glass",
+  "light_sweep",
+  "ground_shadow_3d",
+  "camera_perspective_3d",
+  "motion_tracking_hud",
+  "text_extrusion_3d",
+  "hologram",
+  "portal",
+  "energy",
+  "particles_pro",
+  "liquid_distortion",
+  "clone_echo",
+  "parallax_3d",
+  "object_attachment",
+  "cinematic_reveal",
+  "deep_glow",
+  "long_shadow",
+  "motion_blur_pro",
+  "chromatic_aberration",
+  "turbulent_displace",
+  "displacement_map",
+  "cc_light_sweep",
+  "gaussian_blur",
+  "roughen_edges",
+  "echo_trail",
+  "fractal_noise",
+  "radial_blur",
+  "eye_trace",
+];
+
+const AI_DIRECTOR_SCHEMA = {
+  type: "object",
+  properties: {
+    summary: { type: "string" },
+    detectedMoments: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          time: { type: "number" },
+          label: { type: "string" },
+          mood: { type: "string" },
+        },
+        required: ["time", "label", "mood"],
+      },
+    },
+    conflicts: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          reason: { type: "string" },
+          existingItem: { type: "string" },
+          proposedAction: { type: "string" },
+          question: { type: "string" },
+        },
+        required: ["id", "reason", "existingItem", "proposedAction", "question"],
+      },
+    },
+    variants: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          title: { type: "string" },
+          description: { type: "string" },
+          styleTag: { type: "string" },
+          musicMood: { type: "string" },
+          reasoning: { type: "string" },
+          segments: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                start: { type: "number" },
+                end: { type: "number" },
+                keep: { type: "boolean" },
+                label: { type: "string" },
+                category: { type: "string" },
+                camMode: { type: "string" },
+                speed: { type: "number" },
+                speedRampPreset: { type: "string" },
+                filter: { type: "string" },
+                effect: { type: "string" },
+                transition: { type: "string" },
+                zoomLevel: { type: "number" },
+              },
+              required: ["start", "end", "keep", "label"],
+            },
+          },
+          aevfxClips: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                kind: { type: "string" },
+                label: { type: "string" },
+                start: { type: "number" },
+                end: { type: "number" },
+                intensity: { type: "number" },
+                speed: { type: "number" },
+                color: { type: "string" },
+                angle: { type: "number" },
+                attachToTrack: { type: "boolean" },
+                text: { type: "string" },
+              },
+              required: ["kind", "start", "end"],
+            },
+          },
+          sfxEvents: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                time: { type: "number" },
+                sfxId: { type: "string" },
+                volume: { type: "number" },
+                label: { type: "string" },
+              },
+              required: ["time", "sfxId", "label"],
+            },
+          },
+          memeEvents: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                start: { type: "number" },
+                end: { type: "number" },
+                memeId: { type: "string" },
+                caption: { type: "string" },
+                x: { type: "number" },
+                y: { type: "number" },
+                scale: { type: "number" },
+                animation: { type: "string" },
+                attachToTrack: { type: "boolean" },
+              },
+              required: ["start", "end", "memeId"],
+            },
+          },
+          textOverlays: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                start: { type: "number" },
+                end: { type: "number" },
+                text: { type: "string" },
+                style: { type: "string" },
+                x: { type: "number" },
+                y: { type: "number" },
+                scale: { type: "number" },
+                attachToTrack: { type: "boolean" },
+                aevfxStyle: { type: "string" },
+              },
+              required: ["start", "end", "text"],
+            },
+          },
+        },
+        required: ["id", "title", "description", "styleTag", "reasoning", "segments"],
+      },
+    },
+  },
+  required: ["summary", "conflicts", "variants"],
+};
 
 const EDIT_PLAN_SCHEMA = {
   type: "object",
@@ -550,9 +743,88 @@ function normalizeSegments(raw: unknown[], duration: number) {
   return normalized;
 }
 
+const ALLOWED_MEMES_SET = new Set(AVAILABLE_MEMES);
+const ALLOWED_SFX_SET = new Set(AVAILABLE_SFX);
+const AI_PRIMARY_MODEL = "gemini-helium";
+
+function isRetryableAiError(error: unknown): boolean {
+  const errObj = error as { status?: number; code?: string; message?: string };
+  const status = typeof errObj?.status === "number" ? errObj.status : 0;
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+    return true;
+  }
+  const msg = String(errObj?.message || "");
+  return /ECONNRESET|ETIMEDOUT|fetch failed|timeout|timed out|overloaded|unavailable|socket hang up/i.test(msg);
+}
+
+async function callGeminiWithRetry<T>(
+  label: string,
+  fn: () => Promise<T>,
+  opts: { timeoutMs?: number; maxRetries?: number } = {}
+): Promise<T> {
+  const timeoutMs = opts.timeoutMs ?? 75_000;
+  const maxRetries = opts.maxRetries ?? 1;
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await Promise.race([
+        fn(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            const timeoutErr = new Error("timeout") as Error & { status?: number };
+            timeoutErr.status = 504;
+            reject(timeoutErr);
+          }, timeoutMs);
+        }),
+      ]);
+      if (timer) clearTimeout(timer);
+      return result;
+    } catch (err) {
+      if (timer) clearTimeout(timer);
+      lastError = err;
+      const shouldRetry = attempt < maxRetries && isRetryableAiError(err);
+      console.warn(`[AI:${label}] attempt ${attempt + 1}/${maxRetries + 1} failed`, {
+        retry: shouldRetry,
+        message: err instanceof Error ? err.message : String(err),
+      });
+      if (!shouldRetry) break;
+      const backoffMs = 700 * Math.pow(2, attempt) + Math.floor(Math.random() * 350);
+      await new Promise((r) => setTimeout(r, backoffMs));
+    }
+  }
+  throw lastError;
+}
+
 async function createServer() {
   const app = express();
   app.use(express.json({ limit: "20mb" }));
+
+  app.get("/api/ai-health", (_req, res) => {
+    const key = process.env.GEMINI_API_KEY;
+    const keyConfigured = Boolean(key && key !== "MY_GEMINI_API_KEY");
+    res.json({
+      ok: keyConfigured,
+      model: AI_PRIMARY_MODEL,
+      keyConfigured,
+      resilience: {
+        retryEnabled: true,
+        sanitizationEnabled: true,
+        jsonRepairEnabled: true,
+      },
+      endpoints: [
+        "/api/ai-edit",
+        "/api/ai-director",
+        "/api/ai-subtitles",
+        "/api/suggest-images",
+        "/api/generate-image",
+        "/api/ai-shorts",
+        "/api/ai-hook-retention",
+      ],
+      checkedAt: Date.now(),
+    });
+  });
 
   app.post("/api/ai-edit", async (req, res) => {
     try {
@@ -687,15 +959,12 @@ async function createServer() {
       if (Array.isArray(keyframes) && keyframes.length > 0) {
         const limited = keyframes.slice(0, 6);
         for (const kf of limited) {
-          const match =
-            typeof kf.dataUrl === "string"
-              ? kf.dataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/)
-              : null;
-          if (match) {
+          const safeImg = validateSafeDataUrl(kf?.dataUrl);
+          if (safeImg) {
             contentBlocks.push({
               type: "image",
-              mime_type: match[1],
-              data: match[2],
+              mime_type: safeImg.mimeType,
+              data: safeImg.data,
             });
             contentBlocks.push({
               type: "text",
@@ -707,41 +976,29 @@ async function createServer() {
 
       contentBlocks.push({ type: "text", text: textBlock });
 
-      const interaction = await ai.interactions.create({
-        model: "gemini-helium",
-        system_instruction: systemInstruction,
-        input: contentBlocks,
-        store: false,
-        generation_config: {
-          thinking_level: "low",
-        },
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: EDIT_PLAN_SCHEMA,
-        },
-      });
+      const interaction = await callGeminiWithRetry("ai-edit", () =>
+        ai.interactions.create({
+          model: AI_PRIMARY_MODEL,
+          system_instruction: systemInstruction,
+          input: contentBlocks,
+          store: false,
+          generation_config: {
+            thinking_level: "low",
+          },
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: EDIT_PLAN_SCHEMA,
+          },
+        })
+      );
 
-      const rawText = interaction.output_text?.trim();
-      if (!rawText) {
+      const parsed = safeParseJsonObject(interaction.output_text);
+      if (!parsed) {
         res.status(502).json({
           error: "پاسخ معتبری از دستیار تدوین دریافت نشد. دوباره تلاش کنید.",
         });
         return;
-      }
-
-      let parsed: Record<string, unknown>;
-      try {
-        parsed = JSON.parse(rawText);
-      } catch {
-        const match = rawText.match(/\{[\s\S]*\}/);
-        if (!match) {
-          res.status(502).json({
-            error: "ساختار پاسخ هوش مصنوعی قابل خواندن نبود. دوباره تلاش کنید.",
-          });
-          return;
-        }
-        parsed = JSON.parse(match[0]);
       }
 
       const normalizedSegments = normalizeSegments(
@@ -884,21 +1141,350 @@ async function createServer() {
       const errObj = error as { status?: number; message?: string };
       const status = typeof errObj?.status === "number" ? errObj.status : 500;
       const msg = errObj?.message || "خطا در ارتباط با سرویس هوش مصنوعی.";
-      let friendly = `خطا در پردازش دستور تدوین: ${msg}`;
-      if (status === 400 && /API_KEY/i.test(msg)) {
-        friendly =
-          "کلید API نامعتبر است. لطفاً کلید GEMINI_API_KEY را در بخش Settings > Secrets بررسی کنید.";
-      } else if (status === 403) {
-        friendly =
-          "دسترسی به API مجاز نیست. لطفاً کلید خود را در بخش Settings > Secrets بررسی کنید.";
-      } else if (status === 429) {
-        friendly =
-          "سهمیه درخواست‌های API موقتاً تمام شده است. چند لحظه صبر کنید یا پلن خود را در Settings > Secrets بررسی کنید.";
-      }
+      const friendly = mapFriendlyAiError(status, msg, "دستیار تدوین");
       console.error("[/api/ai-edit error]", status, msg);
       res.status(status >= 400 && status < 600 ? status : 500).json({
         error: friendly,
       });
+    }
+  });
+
+  app.post("/api/ai-director", async (req, res) => {
+    try {
+      const apiKey = process.env.GEMINI_API_KEY;
+      if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
+        res.status(500).json({
+          error:
+            "کلید API هوش مصنوعی تنظیم نشده است. لطفاً کلید GEMINI_API_KEY را در تنظیمات پروژه (Settings > Secrets) قرار دهید تا کارگردان هوشمند فعال شود.",
+        });
+        return;
+      }
+
+      const {
+        prompt,
+        duration,
+        segments,
+        keyframes,
+        channelMode,
+        videoTitle,
+        aiHistory,
+        existingSummary,
+        activeAevfx,
+      } = req.body as {
+        prompt?: string;
+        duration?: number;
+        segments?: (SegmentInput & { protected?: boolean; filter?: string; effect?: string })[];
+        keyframes?: KeyframeInput[];
+        channelMode?: string;
+        videoTitle?: string;
+        aiHistory?: Array<{ prompt?: string; summary?: string }>;
+        existingSummary?: string;
+        activeAevfx?: Array<{ kind?: string; label?: string; start?: number; end?: number }>;
+      };
+
+      const userPrompt = (prompt || "").trim().slice(0, 2000);
+      if (!userPrompt) {
+        res.status(400).json({ error: "لطفاً دستور کارگردانی خود را بنویسید." });
+        return;
+      }
+
+      const videoDuration = Math.max(1, Number(duration) || 60);
+      const activeChannelMode = AVAILABLE_CHANNEL_MODES.includes(String(channelMode))
+        ? String(channelMode)
+        : "football";
+      const channelHint =
+        CHANNEL_MODE_HINTS[activeChannelMode] || CHANNEL_MODE_HINTS.football;
+
+      const protectedRanges = Array.isArray(segments)
+        ? segments
+            .filter((s) => Boolean(s.protected))
+            .map((s) => ({
+              start: Number(s.start) || 0,
+              end: Number(s.end) || 0,
+              label: s.label || "صحنه قفل‌شده",
+            }))
+        : [];
+
+      const historyText = Array.isArray(aiHistory) && aiHistory.length > 0
+        ? aiHistory
+            .slice(-6)
+            .map((h, i) => `مرحله ${i + 1}: «${h.prompt || ""}» ← ${h.summary || ""}`)
+            .join("\n")
+        : "اولین تعامل کاربر در این پروژه";
+
+      const currentSegmentsText = Array.isArray(segments)
+        ? segments
+            .map(
+              (s, i) =>
+                `#${i + 1}: ${Number(s.start).toFixed(1)}s تا ${Number(s.end).toFixed(1)}s | ${s.keep ? "فعال" : "حذف‌شده"}${s.protected ? " [قفل‌شده]" : ""} | ${s.label || "صحنه"} | فیلتر:${s.filter || "none"} | افکت:${s.effect || "none"}`
+            )
+            .join("\n")
+        : `کل ویدیو: 0s تا ${videoDuration.toFixed(1)}s`;
+
+      const currentVfxText = Array.isArray(activeAevfx) && activeAevfx.length > 0
+        ? activeAevfx
+            .map((v) => `${v.kind} (${Number(v.start).toFixed(1)}s-${Number(v.end).toFixed(1)}s)`)
+            .join("، ")
+        : "هیچ جلوه AE فعالی وجود ندارد.";
+
+      const systemInstruction = `تو «کارگردان هوشمند تدوینگر» هستی — یک تدوینگر حرفه‌ای با سبک Adobe After Effects و یوتیوب فارسی که با همکاری مستقیم کاربر تصمیم می‌گیرد (نه تغییر کورکورانه و مخرب).
+حالت کانال: ${channelHint}
+
+اصول الزامی کارگردان:
+1. حتماً بین ۲ تا ۳ نسخه خلاقانه متفاوت (variants) ارائه بده:
+   - نسخه ۱: پرانرژی و یوتیوبی (کات تند، زوم، SFX و میم متعادل)
+   - نسخه ۲: سینمایی و سه‌بعدی (جلوه‌های AE مثل light_sweep، deep_glow، parallax_3d، camera_perspective_3d، text_extrusion_3d، eye_trace و رمپ hero_slow)
+   - نسخه ۳: طنز و میم‌محور یا خلاقانه متناسب با دستور کاربر (میم‌ها، استیکرها، افکت‌های انرژی/هولوگرام/پورتال و ریتم بازیگوش)
+2. تشخیص تعارض (conflicts): اگر دستور جدید کاربر با سگمنت‌های قفل‌شده ([قفل‌شده])، افکت‌های فعلی یا مراحل قبلی تاریخچه تعارض دارد یا باعث حذف بخش بزرگی از ویدیو می‌شود، حتماً یک هشدار واضح در conflicts ثبت کن و سؤال تاییدی بپرس! اگر تعارضی نیست آرایه خالی [] بگذار.
+3. لحظات مهم (detectedMoments): نقاط اوج، گل، خنده یا تغییر ریتم را با ثانیه و مود ثبت کن.
+4. حفظ کامل سگمنت‌های قفل‌شده: هرگز بخش‌های [قفل‌شده] را keep: false نکن.
+5. جلوه‌های AE مجاز (aevfxClips.kind):
+   ${AVAILABLE_AEVFX.join(", ")}
+6. سایر شناسه‌های مجاز:
+   - filter: ${AVAILABLE_FILTERS.join(", ")}
+   - effect: ${AVAILABLE_EFFECTS.join(", ")}
+   - transition: ${AVAILABLE_TRANSITIONS.join(", ")}, page_curl, circular_reveal, radial_wipe, zoom_blur, split_screen, morph, smooth_warp, film_burn, liquid, perspective
+   - sfxId: ${AVAILABLE_SFX.join(", ")}, laugh_track, gasp_shock, mario_lose_retro, whistle_ref, goal_horn, sad_fail_buzz, bonk_hit, victory_fanfare
+   - memeId: ${AVAILABLE_MEMES.join(", ")}, fb_golazo, fb_var, gm_clutch, rx_jawdrop, rx_plot_twist, ch_win_streak
+   - style متن: ${AVAILABLE_TEXT_STYLES.join(", ")}, text_3d, gradient_pop, glass_card, metallic_chrome, embossed, animated_bg
+   - text.aevfxStyle: none, liquid_glass, light_sweep, ground_shadow_3d, camera_perspective_3d, text_extrusion_3d, long_shadow, deep_glow, cinematic_reveal, hologram, roughen_edges
+7. اگر کاربر خواست متن یا استیکر به حرکت متصل شود، attachToTrack: true بگذار.`;
+
+      const textBlock = [
+        `عنوان پروژه: ${videoTitle || "ویدیوی کاربر"}`,
+        `مدت کل: ${videoDuration.toFixed(1)} ثانیه`,
+        existingSummary ? `خلاصه وضعیت فعلی: ${existingSummary}` : "",
+        `تاریخچه تعاملات قبلی:\n${historyText}`,
+        `سگمنت‌های فعلی:\n${currentSegmentsText}`,
+        `جلوه‌های AE فعلی:\n${currentVfxText}`,
+        `دستور جدید کاربر:\n${userPrompt}`,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+
+      const contentBlocks: Array<
+        | { type: "text"; text: string }
+        | { type: "image"; mime_type: string; data: string }
+      > = [];
+
+      if (Array.isArray(keyframes) && keyframes.length > 0) {
+        for (const kf of keyframes.slice(0, 4)) {
+          const safeImg = validateSafeDataUrl(kf?.dataUrl);
+          if (safeImg) {
+            contentBlocks.push({
+              type: "image",
+              mime_type: safeImg.mimeType,
+              data: safeImg.data,
+            });
+            contentBlocks.push({
+              type: "text",
+              text: `[فریم ویدیو در ثانیه ${Number(kf.time || 0).toFixed(1)}]`,
+            });
+          }
+        }
+      }
+      contentBlocks.push({ type: "text", text: textBlock });
+
+      const interaction = await callGeminiWithRetry("ai-director", () =>
+        ai.interactions.create({
+          model: AI_PRIMARY_MODEL,
+          system_instruction: systemInstruction,
+          input: contentBlocks,
+          store: false,
+          generation_config: {
+            thinking_level: "low",
+          },
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: AI_DIRECTOR_SCHEMA,
+          },
+        })
+      );
+
+      const parsed = safeParseJsonObject(interaction.output_text);
+      if (!parsed) {
+        res.status(502).json({
+          error: "پاسخ معتبری از کارگردان هوشمند دریافت نشد. دوباره تلاش کنید.",
+        });
+        return;
+      }
+
+      const safeTextStyles = [
+        ...AVAILABLE_TEXT_STYLES,
+        "text_3d",
+        "gradient_pop",
+        "outlined_shadow",
+        "glass_card",
+        "metallic_chrome",
+        "embossed",
+        "animated_bg",
+      ];
+      const safeAeTextStyles = [
+        "none",
+        "liquid_glass",
+        "light_sweep",
+        "ground_shadow_3d",
+        "camera_perspective_3d",
+        "text_extrusion_3d",
+        "long_shadow",
+        "deep_glow",
+        "cinematic_reveal",
+        "hologram",
+        "roughen_edges",
+      ];
+
+      const rawVariants = Array.isArray(parsed.variants) ? parsed.variants.slice(0, 3) : [];
+      const variants = rawVariants.map((vItem, vi) => {
+        const v = vItem as Record<string, unknown>;
+        const segs = normalizeSegments(v.segments as unknown[], videoDuration).map((seg) => {
+          const isProtected = protectedRanges.some(
+            (pr) => Math.max(seg.start, pr.start) < Math.min(seg.end, pr.end)
+          );
+          return isProtected ? { ...seg, keep: true, protected: true } : seg;
+        });
+
+        const aevfxClips = (Array.isArray(v.aevfxClips) ? v.aevfxClips : [])
+          .map((item, idx) => {
+            const c = item as Record<string, unknown>;
+            const kind = AVAILABLE_AEVFX.includes(String(c.kind)) ? String(c.kind) : "deep_glow";
+            const start = Math.max(0, Math.min(videoDuration - 0.3, Number(c.start) || 0));
+            const end = Math.max(start + 0.6, Math.min(videoDuration, Number(c.end) || start + 2.5));
+            return {
+              id: `dir-vfx-${Date.now()}-${vi}-${idx}`,
+              kind,
+              label: typeof c.label === "string" && c.label.trim() ? c.label.trim().slice(0, 40) : kind,
+              start: Number(start.toFixed(2)),
+              end: Number(end.toFixed(2)),
+              enabled: true,
+              intensity: Math.max(0.2, Math.min(1.8, Number(c.intensity) || 1)),
+              speed: Math.max(0.3, Math.min(2.5, Number(c.speed) || 1)),
+              color: typeof c.color === "string" && /^#[0-9a-fA-F]{6}$/.test(c.color) ? c.color : "#38bdf8",
+              angle: Number.isFinite(Number(c.angle)) ? Math.max(-180, Math.min(180, Number(c.angle))) : 25,
+              x: 0.5,
+              y: 0.5,
+              scale: 1,
+              attachToTrack: Boolean(c.attachToTrack),
+              text: typeof c.text === "string" ? c.text.trim().slice(0, 40) : undefined,
+              keyframes: [],
+            };
+          })
+          .slice(0, 12);
+
+        const sfxEvents = (Array.isArray(v.sfxEvents) ? v.sfxEvents : [])
+          .map((item, idx) => {
+            const e = item as Record<string, unknown>;
+            const sfxId = typeof e.sfxId === "string" && e.sfxId.trim() ? e.sfxId.trim() : "whoosh";
+            return {
+              id: `dir-sfx-${Date.now()}-${vi}-${idx}`,
+              time: Number(Math.max(0, Math.min(videoDuration - 0.1, Number(e.time) || 0)).toFixed(2)),
+              sfxId,
+              volume: Math.max(0.2, Math.min(1, Number(e.volume) || 0.78)),
+              label: typeof e.label === "string" && e.label.trim() ? e.label.trim().slice(0, 32) : sfxId,
+            };
+          })
+          .slice(0, 18);
+
+        const memeEvents = (Array.isArray(v.memeEvents) ? v.memeEvents : [])
+          .map((item, idx) => {
+            const m = item as Record<string, unknown>;
+            const start = Math.max(0, Math.min(videoDuration - 0.3, Number(m.start) || 0));
+            const end = Math.max(start + 0.6, Math.min(videoDuration, Number(m.end) || start + 2.2));
+            return {
+              id: `dir-meme-${Date.now()}-${vi}-${idx}`,
+              start: Number(start.toFixed(2)),
+              end: Number(end.toFixed(2)),
+              memeId: typeof m.memeId === "string" && m.memeId.trim() ? m.memeId.trim() : "shocked_cat",
+              caption: typeof m.caption === "string" ? m.caption.trim().slice(0, 60) : "",
+              x: Math.max(0.12, Math.min(0.88, Number(m.x) || 0.5)),
+              y: Math.max(0.15, Math.min(0.85, Number(m.y) || 0.5)),
+              scale: Math.max(0.5, Math.min(1.5, Number(m.scale) || 0.92)),
+              animation: "pop",
+              attachToTrack: Boolean(m.attachToTrack),
+            };
+          })
+          .slice(0, 12);
+
+        const textOverlays = (Array.isArray(v.textOverlays) ? v.textOverlays : [])
+          .map((item, idx) => {
+            const t = item as Record<string, unknown>;
+            const text = typeof t.text === "string" ? t.text.trim().slice(0, 90) : "";
+            if (!text) return null;
+            const start = Math.max(0, Math.min(videoDuration - 0.3, Number(t.start) || 0));
+            const end = Math.max(start + 0.6, Math.min(videoDuration, Number(t.end) || start + 2.4));
+            return {
+              id: `dir-txt-${Date.now()}-${vi}-${idx}`,
+              start: Number(start.toFixed(2)),
+              end: Number(end.toFixed(2)),
+              text,
+              style: safeTextStyles.includes(String(t.style)) ? String(t.style) : "bold_pop",
+              x: Math.max(0.15, Math.min(0.85, Number(t.x) || 0.5)),
+              y: Math.max(0.12, Math.min(0.9, Number(t.y) || 0.78)),
+              scale: Math.max(0.65, Math.min(1.6, Number(t.scale) || 1)),
+              attachToTrack: Boolean(t.attachToTrack),
+              aevfxStyle: safeAeTextStyles.includes(String(t.aevfxStyle)) ? String(t.aevfxStyle) : "none",
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => x !== null)
+          .slice(0, 14);
+
+        return {
+          id: typeof v.id === "string" && v.id.trim() ? v.id.trim() : `variant_${vi + 1}`,
+          title: typeof v.title === "string" && v.title.trim() ? v.title.trim() : `نسخه پیشنهادی ${vi + 1}`,
+          description: typeof v.description === "string" ? v.description.trim() : "",
+          styleTag: typeof v.styleTag === "string" ? v.styleTag.trim() : "پیشنهاد هوشمند",
+          musicMood: typeof v.musicMood === "string" ? v.musicMood.trim() : undefined,
+          reasoning: typeof v.reasoning === "string" ? v.reasoning.trim() : "",
+          segments: segs,
+          aevfxClips,
+          sfxEvents,
+          memeEvents,
+          textOverlays,
+        };
+      });
+
+      const conflicts = (Array.isArray(parsed.conflicts) ? parsed.conflicts : [])
+        .map((cItem, idx) => {
+          const c = cItem as Record<string, unknown>;
+          return {
+            id: typeof c.id === "string" && c.id.trim() ? c.id.trim() : `conflict_${idx + 1}`,
+            reason: typeof c.reason === "string" ? c.reason.trim() : "تغییر پیشنهادی ممکن است با تنظیم فعلی تداخل داشته باشد.",
+            existingItem: typeof c.existingItem === "string" ? c.existingItem.trim() : "تنظیم فعلی",
+            proposedAction: typeof c.proposedAction === "string" ? c.proposedAction.trim() : "بازنویسی بخش",
+            question: typeof c.question === "string" ? c.question.trim() : "آیا مایلید این تغییر اعمال شود؟",
+          };
+        })
+        .slice(0, 6);
+
+      const detectedMoments = (Array.isArray(parsed.detectedMoments) ? parsed.detectedMoments : [])
+        .map((mItem) => {
+          const m = mItem as Record<string, unknown>;
+          return {
+            time: Number(Math.max(0, Math.min(videoDuration, Number(m.time) || 0)).toFixed(1)),
+            label: typeof m.label === "string" ? m.label.trim().slice(0, 60) : "لحظه کلیدی",
+            mood: typeof m.mood === "string" ? m.mood.trim().slice(0, 30) : "پرانرژی",
+          };
+        })
+        .slice(0, 12);
+
+      res.json({
+        prompt: userPrompt,
+        summary:
+          typeof parsed.summary === "string" && parsed.summary.trim()
+            ? parsed.summary.trim()
+            : "پیشنهادهای کارگردان هوشمند آماده بررسی هستند.",
+        detectedMoments,
+        conflicts,
+        variants,
+        createdAt: Date.now(),
+      });
+    } catch (error: unknown) {
+      const errObj = error as { status?: number; message?: string };
+      const status = typeof errObj?.status === "number" ? errObj.status : 500;
+      const msg = errObj?.message || "خطا در ارتباط با سرویس هوش مصنوعی.";
+      const friendly = mapFriendlyAiError(status, msg, "کارگردان هوشمند");
+      console.error("[/api/ai-director error]", status, msg);
+      res.status(status >= 400 && status < 600 ? status : 500).json({ error: friendly });
     }
   });
 
@@ -929,21 +1515,23 @@ async function createServer() {
       let transcriptText = "";
 
       if (audioBase64 && mimeType) {
-        const transInteraction = await audioAi.interactions.create({
-          model: "gemini-3.5-transcribe",
-          input: [
-            {
-              type: "audio",
-              data: audioBase64,
-              mime_type: mimeType,
-            },
-            {
-              type: "text",
-              text: "این فایل صوتی را دقیق و کامل به زبان فارسی رونویسی کن. فقط متن گفته‌شده را برگردان.",
-            },
-          ],
-          store: false,
-        });
+        const transInteraction = await callGeminiWithRetry("ai-transcribe", () =>
+          audioAi.interactions.create({
+            model: "gemini-3.5-transcribe",
+            input: [
+              {
+                type: "audio",
+                data: audioBase64,
+                mime_type: mimeType,
+              },
+              {
+                type: "text",
+                text: "این فایل صوتی را دقیق و کامل به زبان فارسی رونویسی کن. فقط متن گفته‌شده را برگردان.",
+              },
+            ],
+            store: false,
+          })
+        );
         transcriptText = transInteraction.output_text?.trim() || "";
       }
 
@@ -985,29 +1573,23 @@ async function createServer() {
 استایل پیشنهادی: ${captionStyle}.
 موضوع:\n${topicHint?.trim()}`;
 
-      const subInteraction = await ai.interactions.create({
-        model: "gemini-helium",
-        system_instruction:
-          "تو متخصص زیرنویس فارسی یوتیوب برای کانال‌های چالشی و سرگرمی هستی. فقط خروجی JSON معتبر برگردان.",
-        input: subPrompt,
-        store: false,
-        generation_config: { thinking_level: "low" },
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: subSchema,
-        },
-      });
+      const subInteraction = await callGeminiWithRetry("ai-subtitles", () =>
+        ai.interactions.create({
+          model: AI_PRIMARY_MODEL,
+          system_instruction:
+            "تو متخصص زیرنویس فارسی یوتیوب برای کانال‌های چالشی و سرگرمی هستی. فقط خروجی JSON معتبر برگردان.",
+          input: subPrompt,
+          store: false,
+          generation_config: { thinking_level: "low" },
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: subSchema,
+          },
+        })
+      );
 
-      const raw = subInteraction.output_text?.trim();
-      if (!raw) {
-        res.status(502).json({
-          error: "پاسخ معتبری برای زیرنویس دریافت نشد.",
-        });
-        return;
-      }
-
-      const parsed = JSON.parse(raw) as {
+      const parsed = safeParseJsonObject(subInteraction.output_text) as {
         subtitles?: Array<{
           start: number;
           end: number;
@@ -1015,7 +1597,13 @@ async function createServer() {
           style?: string;
         }>;
         transcript?: string;
-      };
+      } | null;
+      if (!parsed) {
+        res.status(502).json({
+          error: "پاسخ معتبری برای زیرنویس دریافت نشد.",
+        });
+        return;
+      }
 
       const overlays = (Array.isArray(parsed.subtitles) ? parsed.subtitles : [])
         .map((item, idx) => {
@@ -1144,27 +1732,29 @@ async function createServer() {
         .filter(Boolean)
         .join("\n");
 
-      const interaction = await ai.interactions.create({
-        model: "gemini-helium",
-        system_instruction:
-          "تو کارگردان هنری یک کانال طنز و چالش یوتیوب هستی. هیچ عکسی نمی‌سازی؛ فقط پیشنهاد عکس‌های بامزه و توضیحی می‌دهی تا کاربر خودش اول اجازه دهد.",
-        input: promptText,
-        store: false,
-        generation_config: { thinking_level: "low" },
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: suggestSchema,
-        },
-      });
+      const interaction = await callGeminiWithRetry("suggest-images", () =>
+        ai.interactions.create({
+          model: AI_PRIMARY_MODEL,
+          system_instruction:
+            "تو کارگردان هنری یک کانال طنز و چالش یوتیوب هستی. هیچ عکسی نمی‌سازی؛ فقط پیشنهاد عکس‌های بامزه و توضیحی می‌دهی تا کاربر خودش اول اجازه دهد.",
+          input: promptText,
+          store: false,
+          generation_config: { thinking_level: "low" },
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: suggestSchema,
+          },
+        })
+      );
 
-      const raw = interaction.output_text?.trim();
-      if (!raw) {
+      const parsed = safeParseJsonObject(interaction.output_text) as {
+        suggestions?: Array<Record<string, unknown>>;
+      } | null;
+      if (!parsed) {
         res.status(502).json({ error: "پیشنهاد تصویری دریافت نشد." });
         return;
       }
-
-      const parsed = JSON.parse(raw) as { suggestions?: Array<Record<string, unknown>> };
       const suggestions = (Array.isArray(parsed.suggestions) ? parsed.suggestions : [])
         .map((img, idx) => {
           const title = typeof img.title === "string" ? img.title.trim().slice(0, 60) : "";
@@ -1266,15 +1856,20 @@ async function createServer() {
 
       contentBlocks.push({ type: "text", text: fullPrompt });
 
-      const interaction = await ai.interactions.create({
-        model: "gemini-3.1-flash-lite-image",
-        input: contentBlocks,
-        response_format: {
-          type: "image",
-          aspect_ratio: "1:1",
-        },
-        store: false,
-      });
+      const interaction = await callGeminiWithRetry(
+        "generate-image",
+        () =>
+          ai.interactions.create({
+            model: "gemini-3.1-flash-lite-image",
+            input: contentBlocks,
+            response_format: {
+              type: "image",
+              aspect_ratio: "1:1",
+            },
+            store: false,
+          }),
+        { timeoutMs: 90_000, maxRetries: 1 }
+      );
 
       const outImg = interaction.output_image;
       if (!outImg?.data) {
@@ -1309,6 +1904,294 @@ async function createServer() {
       console.error("[/api/generate-image error]", status, msg);
       res.status(status >= 400 && status < 600 ? status : 500).json({
         error: friendly,
+      });
+    }
+  });
+
+  // ============================================================
+  // Part 2: AI Shorts Maker Endpoint
+  // ============================================================
+  app.post("/api/ai-shorts", async (req, res) => {
+    try {
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error:
+            "کلید GEMINI_API_KEY روی سرور تنظیم نشده است. لطفاً از بخش Settings > Secrets مقدار آن را اضافه کنید.",
+        });
+        return;
+      }
+
+      const body = req.body || {};
+      const duration = Math.max(5, Math.min(43200, Number(body.duration) || 60));
+      const channelMode = AVAILABLE_CHANNEL_MODES.includes(body.channelMode)
+        ? String(body.channelMode)
+        : "football";
+      const channelHint = CHANNEL_MODE_HINTS[channelMode] || "";
+      const count = Math.max(2, Math.min(6, Math.round(Number(body.count) || 4)));
+      const minDur = Math.max(8, Math.min(45, Number(body.minDurationSec) || 15));
+      const maxDur = Math.max(minDur + 5, Math.min(90, Number(body.maxDurationSec) || 55));
+      const customPrompt =
+        typeof body.customPrompt === "string" ? body.customPrompt.trim().slice(0, 600) : "";
+      const preferredHook =
+        typeof body.preferredHook === "string" ? body.preferredHook.trim().slice(0, 200) : "";
+      const segmentsSummary = Array.isArray(body.segments)
+        ? body.segments.slice(0, 40).map((s: Record<string, unknown>) => ({
+            start: Number(s?.start) || 0,
+            end: Number(s?.end) || 0,
+            label: String(s?.label || "").slice(0, 80),
+            category: String(s?.category || "other").slice(0, 30),
+            keep: Boolean(s?.keep),
+          }))
+        : [];
+      const subtitlesSummary = Array.isArray(body.subtitles)
+        ? body.subtitles.slice(0, 40).map((t: Record<string, unknown>) => ({
+            start: Number(t?.start) || 0,
+            end: Number(t?.end) || 0,
+            text: String(t?.text || "").slice(0, 120),
+          }))
+        : [];
+
+      const contentBlocks: Array<Record<string, unknown>> = [];
+      if (Array.isArray(body.keyframes)) {
+        for (const kf of body.keyframes.slice(0, 6)) {
+          const parsed = validateSafeDataUrl(kf?.dataUrl);
+          if (parsed) {
+            contentBlocks.push({
+              type: "image",
+              mime_type: parsed.mimeType,
+              data: parsed.data,
+            });
+          }
+        }
+      }
+
+      const instruction = `تو تدوینگر حرفه‌ای YouTube Shorts برای کانال‌های فارسی هستی.
+سبک کانال: ${channelMode} — ${channelHint}
+مدت کل ویدیو: ${duration.toFixed(1)} ثانیه
+تعداد شورتز درخواستی: ${count} ایده متفاوت (خنده‌دار، هیجانی، بهترین واکنش، پیچش غیرمنتظره، دیالوگ طلایی)
+بازه مدت هر شورت: بین ${minDur} تا ${maxDur} ثانیه
+${preferredHook ? `قلاب منتخب کاربر از استودیوی Hook & Retention (در شورت اول/مرتبط لحاظ کن): «${preferredHook}»` : ""}
+${customPrompt ? `توضیحات تکمیلی کاربر: ${customPrompt}` : ""}
+
+ساختار فعلی پلان‌های تایم‌لاین:
+${JSON.stringify(segmentsSummary)}
+
+زیرنویس‌ها/متن‌های موجود:
+${JSON.stringify(subtitlesSummary)}
+
+قوانین مهم:
+- خروجی کاملاً فارسی، طبیعی، انسانی و واقعی بر اساس محتوای موجود باشد؛ از وعده‌های کلیک‌بیت دروغین پرهیز کن.
+- همه بازه‌های start و end حتماً بین 0 و ${duration.toFixed(1)} باشند.
+- از زیاده‌روی در میم و افکت پرهیز کن (فقط ۲ تا ۳ نقطه کلیدی در هر شورت).
+- فقط از memeId های مجاز (${AVAILABLE_MEMES.slice(0, 28).join(", ")}) و sfxId های مجاز (${AVAILABLE_SFX.join(", ")}) استفاده کن.
+- estimatedScore یک امتیاز تخمینی منطقی بین 55 تا 95 باشد (واقع‌بینانه، نه همیشه ۹۹).`;
+
+      contentBlocks.push({ type: "text", text: instruction });
+
+      const shortsSystem = `تو تدوینگر حرفه‌ای YouTube Shorts برای کانال‌های فارسی هستی.
+فقط یک شیء JSON معتبر برگردان (بدون توضیح اضافی یا markdown) با این ساختار دقیق:
+{
+  "summary": "خلاصه کوتاه فارسی",
+  "shorts": [
+    {
+      "id": "s1",
+      "title": "عنوان جذاب و واقعی فارسی",
+      "hookLine": "جمله قلاب ۳ ثانیه اول",
+      "style": "funny|exciting|reaction|twist|dialogue|fast_viral",
+      "reason": "چرا این بخش پتانسیل شورتز دارد",
+      "start": 0,
+      "end": 15,
+      "cropFocusX": 0.5,
+      "cropFocusY": 0.45,
+      "musicMood": "پرانرژی / طنز / دراماتیک",
+      "estimatedScore": 78,
+      "cuts": [{"start":0,"end":15,"label":"برش","speed":1,"effect":"none","zoomLevel":1,"freezeFrame":false,"cameraMode":"normal"}],
+      "captions": [{"timeOffset":0,"duration":3,"text":"متن کوتاه"}],
+      "memes": [{"timeOffset":4,"duration":2,"memeId":"shocked_cat","caption":"کپشن"}],
+      "sfx": [{"timeOffset":0.2,"sfxId":"whoosh","label":"افکت"}]
+    }
+  ]
+}`;
+
+      const interaction = await callGeminiWithRetry("ai-shorts", () =>
+        ai.interactions.create({
+          model: AI_PRIMARY_MODEL,
+          system_instruction: shortsSystem,
+          input: contentBlocks as never,
+          store: false,
+          generation_config: {
+            thinking_level: "low",
+          },
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+          },
+        })
+      );
+
+      const parsed = safeParseJsonObject(interaction.output_text);
+      if (!parsed) {
+        res.status(502).json({ error: "پاسخ معتبری از هوش مصنوعی شورتز دریافت نشد." });
+        return;
+      }
+
+      const sanitizedShorts = sanitizeShortsList(
+        parsed.shorts,
+        duration,
+        minDur,
+        maxDur,
+        ALLOWED_MEMES_SET,
+        ALLOWED_SFX_SET
+      );
+
+      res.json({
+        summary:
+          typeof parsed.summary === "string" && parsed.summary.trim()
+            ? parsed.summary.trim().slice(0, 300)
+            : "پیشنهاد شورتز آماده شد.",
+        shorts: sanitizedShorts,
+      });
+    } catch (error: unknown) {
+      const errObj = error as { status?: number; message?: string };
+      const status = typeof errObj?.status === "number" ? errObj.status : 500;
+      const msg = errObj?.message || "خطا در تحلیل هوش مصنوعی شورتز.";
+      console.error("[/api/ai-shorts error]", status, msg);
+      res.status(status >= 400 && status < 600 ? status : 500).json({
+        error: mapFriendlyAiError(status, msg, "شورتز ساز"),
+      });
+    }
+  });
+
+  // ============================================================
+  // Part 3: AI Hook & Retention Studio Endpoint
+  // ============================================================
+  app.post("/api/ai-hook-retention", async (req, res) => {
+    try {
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error:
+            "کلید GEMINI_API_KEY روی سرور تنظیم نشده است. لطفاً از بخش Settings > Secrets مقدار آن را اضافه کنید.",
+        });
+        return;
+      }
+
+      const body = req.body || {};
+      const duration = Math.max(5, Math.min(43200, Number(body.duration) || 60));
+      const videoFormat = body.videoFormat === "short" ? "short" : "long";
+      const channelMode = AVAILABLE_CHANNEL_MODES.includes(body.channelMode)
+        ? String(body.channelMode)
+        : "football";
+      const channelHint = CHANNEL_MODE_HINTS[channelMode] || "";
+      const projectTitle = typeof body.projectTitle === "string" ? body.projectTitle.slice(0, 140) : "";
+      const customGoal = typeof body.customGoal === "string" ? body.customGoal.slice(0, 500) : "";
+      const realAnalytics =
+        body.realAnalytics && typeof body.realAnalytics === "object" ? body.realAnalytics : null;
+
+      const segmentsSummary = Array.isArray(body.segments)
+        ? body.segments.slice(0, 40).map((s: Record<string, unknown>) => ({
+            start: Number(s?.start) || 0,
+            end: Number(s?.end) || 0,
+            label: String(s?.label || "").slice(0, 80),
+            category: String(s?.category || "other").slice(0, 30),
+            keep: Boolean(s?.keep),
+            effect: String(s?.effect || "none").slice(0, 30),
+          }))
+        : [];
+
+      const subtitlesSummary = Array.isArray(body.subtitles)
+        ? body.subtitles.slice(0, 40).map((t: Record<string, unknown>) => ({
+            start: Number(t?.start) || 0,
+            end: Number(t?.end) || 0,
+            text: String(t?.text || "").slice(0, 120),
+          }))
+        : [];
+
+      const contentBlocks: Array<Record<string, unknown>> = [];
+      if (Array.isArray(body.keyframes)) {
+        for (const kf of body.keyframes.slice(0, 6)) {
+          const parsed = validateSafeDataUrl(kf?.dataUrl);
+          if (parsed) {
+            contentBlocks.push({
+              type: "image",
+              mime_type: parsed.mimeType,
+              data: parsed.data,
+            });
+          }
+        }
+      }
+
+      const instruction = `تو مشاور حرفه‌ای جذب و نگه‌داشت مخاطب (Hook & Retention) برای کانال‌های یوتیوب فارسی هستی.
+عنوان پروژه: ${projectTitle || "ویدیوی یوتیوب"}
+نوع ویدیو: ${videoFormat === "short" ? "YouTube Shorts (کوتاه و عمودی)" : "ویدیوی بلند یوتیوب"}
+سبک کانال: ${channelMode} — ${channelHint}
+مدت کل: ${duration.toFixed(1)} ثانیه
+${customGoal ? `هدف یا دغدغه کاربر: ${customGoal}` : ""}
+${realAnalytics ? `داده واقعی YouTube Analytics ارسالی کاربر: ${JSON.stringify(realAnalytics)}` : "داده واقعی YouTube Analytics ارسال نشده؛ تحلیل باید شفافاً به عنوان تخمین محتوایی ارائه شود."}
+
+پلان‌های تایم‌لاین:
+${JSON.stringify(segmentsSummary)}
+
+زیرنویس‌ها/متن‌ها:
+${JSON.stringify(subtitlesSummary)}
+
+وظایف دقیق:
+1. ۴ تا ۶ گزینه قلاب (Hook) کاملاً طبیعی و فارسی در دسته‌های مختلف (comedy, challenge, football_gaming, curiosity, dramatic, direct_value) که دقیقاً به محتوای واقعی ویدیو وصل باشند و هیچ وعده دروغ یا کلیشه‌ای ندهند.
+2. ۲ تا ۳ پلن اینترو خودکار (introPlans) با سبک‌های متفاوت (comedy, energetic, cinematic, mysterious, gaming_football, fast_viral) بدون لو دادن پایان (non-spoiler) و هر کدام حداکثر ۳ ضرب‌آهنگ (beats) کوتاه.
+3. ۲ تا ۴ نقطه ریسک افت مخاطب (dropPoints) با زمان دقیق، دلیل واقعی و پیشنهاد کاربردی (cut/zoom/meme/sfx/pace/caption/suspense).
+4. ۲ تا ۴ جمله پل نگه‌دارنده مخاطب (bridges) که در میانه ویدیو کنجکاوی ایجاد کنند و به لحظه بعدی (paysOffAt) وصل شوند.
+5. گزارش کیفیت (criteria با ۴ تا ۵ معیار و overallEstimatedScore و actionableFixes کوتاه) — صادقانه و تخمینی.`;
+
+      contentBlocks.push({ type: "text", text: instruction });
+
+      const hookSystem = `تو مشاور حرفه‌ای Hook & Retention یوتیوب فارسی هستی.
+فقط یک شیء JSON معتبر برگردان (بدون توضیح اضافی یا markdown) با این ساختار دقیق:
+{
+  "summary": "خلاصه تحلیلی صادقانه",
+  "overallEstimatedScore": 74,
+  "criteria": [{"id":"hook","label":"قدرت قلاب","score":75,"note":"توضیح کوتاه"}],
+  "hooks": [{"id":"h1","category":"comedy|challenge|football_gaming|curiosity|dramatic|direct_value","text":"متن قلاب","onScreenText":"تیتر روی تصویر","groundedReason":"ارتباط واقعی با ویدیو","sourceTime":0,"teaserDuration":4,"recommendedStyle":"comedy|energetic|cinematic|mysterious|gaming_football|fast_viral","noSpoilerSafe":true}],
+  "introPlans": [{"hookId":"h1","hookText":"متن قلاب","style":"energetic","totalDuration":8,"musicMood":"حالت موسیقی","onScreenHook":"متن روی صفحه","beats":[{"start":0,"end":3,"label":"ضرب‌آهنگ","effect":"zoom","speedRampPreset":"none","sfxId":"whoosh"}]}],
+  "dropPoints": [{"id":"d1","time":15,"endTime":25,"severity":"low|medium|high","reason":"علت افت","fixType":"cut|zoom|meme|sfx|pace|caption|suspense","suggestion":"پیشنهاد عملی","suggestedText":"","suggestedMemeId":"","suggestedSfxId":""}],
+  "bridges": [{"id":"b1","time":20,"text":"جمله پل","paysOffAt":45,"reason":"علت"}],
+  "actionableFixes": ["پیشنهاد عملی کوتاه"]
+}`;
+
+      const interaction = await callGeminiWithRetry("ai-hook-retention", () =>
+        ai.interactions.create({
+          model: AI_PRIMARY_MODEL,
+          system_instruction: hookSystem,
+          input: contentBlocks as never,
+          store: false,
+          generation_config: {
+            thinking_level: "low",
+          },
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+          },
+        })
+      );
+
+      const parsed = safeParseJsonObject(interaction.output_text);
+      if (!parsed) {
+        res.status(502).json({ error: "پاسخ معتبری از تحلیل‌گر جذب مخاطب دریافت نشد." });
+        return;
+      }
+
+      const sanitized = sanitizeHookRetentionResponse(parsed, duration);
+      res.json({
+        isEstimated: true,
+        ...sanitized,
+        realAnalytics: realAnalytics || undefined,
+        createdAt: Date.now(),
+      });
+    } catch (error: unknown) {
+      const errObj = error as { status?: number; message?: string };
+      const status = typeof errObj?.status === "number" ? errObj.status : 500;
+      const msg = errObj?.message || "خطا در تحلیل Hook & Retention.";
+      console.error("[/api/ai-hook-retention error]", status, msg);
+      res.status(status >= 400 && status < 600 ? status : 500).json({
+        error: mapFriendlyAiError(status, msg, "تحلیل جذب مخاطب"),
       });
     }
   });

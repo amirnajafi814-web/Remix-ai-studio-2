@@ -123,34 +123,118 @@ export const TRANSITION_PRESETS: Array<{ id: TransitionId; name: string; default
   { id: "whip_right", name: "ویپ راست", defaultDuration: 0.26 },
   { id: "light_leak", name: "نشت نور", defaultDuration: 0.48 },
   { id: "glitch", name: "گلیچ", defaultDuration: 0.32 },
+  // 10 New Unique Transitions
+  { id: "page_curl", name: "ورق‌خوردن صفحه", defaultDuration: 0.58 },
+  { id: "circular_reveal", name: "بازشدن دایره‌ای", defaultDuration: 0.5 },
+  { id: "radial_wipe", name: "رفت‌وآمد شعاعی", defaultDuration: 0.52 },
+  { id: "zoom_blur", name: "زوم بلور", defaultDuration: 0.38 },
+  { id: "split_screen", name: "تقسیم صفحه", defaultDuration: 0.46 },
+  { id: "morph", name: "مورف نرم", defaultDuration: 0.55 },
+  { id: "smooth_warp", name: "وارپ نرم", defaultDuration: 0.48 },
+  { id: "film_burn", name: "سوختن فیلم", defaultDuration: 0.52 },
+  { id: "liquid", name: "مایع موجی", defaultDuration: 0.6 },
+  { id: "perspective", name: "چرخش پرسپکتیو", defaultDuration: 0.55 },
 ];
 
-export type SfxCategory = "ترنزیشن" | "طنز" | "هیجان" | "تأکید" | "سینمایی" | "سفارشی";
+export type SfxCategory =
+  | "ترنزیشن"
+  | "طنز"
+  | "هیجان"
+  | "تأکید"
+  | "سینمایی"
+  | "فوتبال و گیم"
+  | "طبیعی و محیطی"
+  | "سفارشی";
 
 export interface SfxPreset {
   id: SfxId;
   name: string;
   category: SfxCategory;
   duration: number;
+  note?: string;
 }
+
+export interface VirtualBackgroundPreset {
+  id: string;
+  name: string;
+  imageUrl: string;
+  tag: string;
+}
+
+export const VIRTUAL_BACKGROUNDS: VirtualBackgroundPreset[] = [
+  {
+    id: "gaming_studio",
+    name: "استودیوی گیمینگ RGB",
+    imageUrl: "/src/assets/images/bg_gaming_studio_1798460225475.jpg",
+    tag: "گیمینگ",
+  },
+  {
+    id: "podcast_desk",
+    name: "استودیوی پادکست چوبی",
+    imageUrl: "/src/assets/images/bg_podcast_desk_1798460225424.jpg",
+    tag: "پادکست",
+  },
+  {
+    id: "stadium_night",
+    name: "ورزشگاه فوتبال در شب",
+    imageUrl: "/src/assets/images/bg_stadium_night_1798460225239.jpg",
+    tag: "فوتبال",
+  },
+  {
+    id: "minimal_office",
+    name: "آتلیه مینیمال و روشن",
+    imageUrl: "/src/assets/images/bg_minimal_office_1798460226083.jpg",
+    tag: "ولاگ",
+  },
+  {
+    id: "cyber_city",
+    name: "بالکن شهر در شب",
+    imageUrl: "/src/assets/images/bg_cyber_city_1798460226900.jpg",
+    tag: "سینمایی",
+  },
+];
 
 export const SFX_PRESETS: SfxPreset[] = [
   { id: "whoosh", name: "ووش سریع", category: "ترنزیشن", duration: 0.45 },
+  { id: "whoosh_deep", name: "ووش عمیق سینمایی", category: "ترنزیشن", duration: 0.85 },
   { id: "boom", name: "بیس بوم", category: "تأکید", duration: 0.9 },
   { id: "bass_drop", name: "بیس دراپ عمیق", category: "تأکید", duration: 1.35 },
   { id: "cinematic_impact", name: "ضربه سینمایی", category: "سینمایی", duration: 1.65 },
   { id: "dramatic_hit", name: "هیت دراماتیک", category: "سینمایی", duration: 1.1 },
   { id: "riser", name: "رایزِر (افزایش تنش)", category: "سینمایی", duration: 1.8 },
+  { id: "heartbeat", name: "تپش قلب هیجانی", category: "سینمایی", duration: 1.4 },
   { id: "pop", name: "پاپ / دنگ", category: "تأکید", duration: 0.25 },
+  { id: "bonk_hit", name: "ضربه طنز (Bonk)", category: "طنز", duration: 0.26 },
+  { id: "punch_hit", name: "ضربه و برخورد سنگین", category: "تأکید", duration: 0.24 },
   { id: "badumtss", name: "با دام تس", category: "طنز", duration: 1.1 },
+  { id: "laugh_track", name: "خنده واکنشی جمع", category: "طنز", duration: 1.15 },
+  { id: "evil_laugh_synth", name: "خنده شیطانی سینت", category: "طنز", duration: 1.1 },
+  { id: "gasp_shock", name: "شوک و نفس‌بریده", category: "طنز", duration: 0.45 },
   { id: "funny_boing", name: "بوینگ فنری طنز", category: "طنز", duration: 0.65 },
   { id: "record_scratch", name: "ترمز صفحه گرامافون", category: "طنز", duration: 0.55 },
+  { id: "vinyl_stop", name: "توقف ناگهانی موزیک", category: "ترنزیشن", duration: 0.78 },
   { id: "sad_trombone", name: "ترومبون غمگین (فِیل)", category: "طنز", duration: 1.6 },
-  { id: "levelup", name: "لول آپ / برد", category: "هیجان", duration: 0.65 },
+  { id: "sad_fail_buzz", name: "بوق باخت و خطا", category: "طنز", duration: 0.75 },
+  { id: "mario_lose_retro", name: "باختن ۸بیتی رترو (الهام از بازی کلاسیک)", category: "فوتبال و گیم", duration: 1.2, note: "ملودی اورجینال بدون کپی‌رایت" },
+  { id: "coin_pickup", name: "جمع‌کردن سکه بازی", category: "فوتبال و گیم", duration: 0.42 },
+  { id: "levelup", name: "لول آپ / برد", category: "فوتبال و گیم", duration: 0.65 },
+  { id: "victory_fanfare", name: "شیپور پیروزی", category: "فوتبال و گیم", duration: 1.15 },
+  { id: "whistle_ref", name: "سوت داور فوتبال", category: "فوتبال و گیم", duration: 0.65 },
+  { id: "goal_horn", name: "بوق استادیوم (گل!)", category: "فوتبال و گیم", duration: 1.65 },
+  { id: "countdown_beep", name: "شمارش معکوس ۳-۲-۱", category: "فوتبال و گیم", duration: 1.25 },
+  { id: "natural_applause", name: "تشویق طبیعی سالن", category: "طبیعی و محیطی", duration: 1.55, note: "صدای طبیعی‌تر لایه‌لایه" },
+  { id: "footsteps_gravel", name: "قدم روی سنگ‌ریزه", category: "طبیعی و محیطی", duration: 1.3 },
+  { id: "door_knock", name: "کوبیدن درِ چوبی", category: "طبیعی و محیطی", duration: 0.65 },
+  { id: "page_flip", name: "ورق‌زدن کاغذ و کتاب", category: "طبیعی و محیطی", duration: 0.35 },
+  { id: "camera_shutter_pro", name: "شاتر واقعی دوربین", category: "طبیعی و محیطی", duration: 0.18 },
+  { id: "wind_gust", name: "وزش طبیعی باد", category: "طبیعی و محیطی", duration: 1.65 },
+  { id: "airhorn", name: "بوق ایرهورن میم", category: "هیجان", duration: 0.95 },
   { id: "glitch_sfx", name: "صدای گلیچ", category: "ترنزیشن", duration: 0.38 },
+  { id: "camera_zoom", name: "زوم سریع دوربین", category: "ترنزیشن", duration: 0.34 },
   { id: "suspense", name: "تنش و هیجان", category: "سینمایی", duration: 1.4 },
   { id: "shutter", name: "شاتر دوربین", category: "تأکید", duration: 0.2 },
   { id: "beep", name: "بوق سانسور", category: "طنز", duration: 0.45 },
+  { id: "censor_multi", name: "چند بوق سانسور پیاپی", category: "طنز", duration: 0.5 },
   { id: "applause", name: "تشویق حضار", category: "هیجان", duration: 1.6 },
   { id: "crowd_cheer", name: "هیجان و هورای ورزشگاه", category: "هیجان", duration: 2.0 },
   { id: "typewriter", name: "کلیک تایپ", category: "ترنزیشن", duration: 0.3 },
@@ -162,9 +246,16 @@ export const ANIMATED_OVERLAY_PRESETS: Array<{
   name: string;
   desc: string;
   defaultColor: string;
-  category: "محیطی" | "اکشن" | "طنز" | "راهنما";
+  category: "محیطی" | "اکشن" | "طنز" | "راهنما" | "فوتبال و گیم";
   mobileCost: "سبک" | "متوسط";
 }> = [
+  { id: "goal_our_team", name: "گل تیم ما (جشن طلایی)", desc: "فلر طلایی، کاغذ رنگی، بنر GOOOAL و موج انرژی", defaultColor: "#FBBF24", category: "فوتبال و گیم", mobileCost: "متوسط" },
+  { id: "goal_opponent", name: "گل تیم حریف (شوک قرمز)", desc: "وینت قرمز تیره، لرزش شوک، ترک گرافیکی و بنر گل خورده", defaultColor: "#EF4444", category: "فوتبال و گیم", mobileCost: "سبک" },
+  { id: "var_check", name: "بررسی VAR", desc: "قاب اسکن داور ویدیویی با نوار متحرک", defaultColor: "#38BDF8", category: "فوتبال و گیم", mobileCost: "سبک" },
+  { id: "red_card_flash", name: "کارت قرمز!", desc: "پرتاب کارت قرمز با فلش هشدار استادیوم", defaultColor: "#DC2626", category: "فوتبال و گیم", mobileCost: "سبک" },
+  { id: "trophy_rain", name: "باران جام و ستاره", desc: "ریزش جام‌های طلایی و درخشش قهرمانی", defaultColor: "#F59E0B", category: "فوتبال و گیم", mobileCost: "سبک" },
+  { id: "gaming_killfeed", name: "اعلان کیل/امتیاز گیم", desc: "بنر متحرک امتیاز و برد سبک گیمینگ", defaultColor: "#10B981", category: "فوتبال و گیم", mobileCost: "سبک" },
+  { id: "comic_shock_lines", name: "خطوط شوک انیمه", desc: "خطوط تمرکز پرتابی دور تصویر برای لحظه واکنش", defaultColor: "#FFFFFF", category: "طنز", mobileCost: "سبک" },
   { id: "arrow_pointer", name: "فلش متحرک", desc: "اشاره ضربان‌دار روی سوژه مهم", defaultColor: "#F59E0B", category: "راهنما", mobileCost: "سبک" },
   { id: "highlight_circle", name: "دایره هایلایت", desc: "کادر دایره‌ای درخشان دور نکته", defaultColor: "#F43F5E", category: "راهنما", mobileCost: "سبک" },
   { id: "highlight_box", name: "کادر هایلایت", desc: "قاب متحرک تأکید روی ناحیه", defaultColor: "#38BDF8", category: "راهنما", mobileCost: "سبک" },
@@ -191,9 +282,15 @@ export const OVERLAY_ANIMATION_PRESETS: Array<{
   { id: "bounce", label: "پرش فنری (Bounce)" },
   { id: "shake", label: "لرزش (Shake)" },
   { id: "spin", label: "چرخش (Spin)" },
-  { id: "scale_zoom", label: "اسکیل و زوم" },
+  { id: "rotate_3d", label: "چرخش سه‌بعدی (3D)" },
+  { id: "scale_zoom", label: "اسکیل و مورف اندازه" },
   { id: "slide_up", label: "ورود از پایین" },
-  { id: "slide_left", label: "ورود از کنار" },
+  { id: "slide_down", label: "ورود از بالا" },
+  { id: "slide_left", label: "ورود از چپ" },
+  { id: "slide_right", label: "ورود از راست" },
+  { id: "typewriter", label: "تایپ‌شدن تدریجی" },
+  { id: "word_by_word", label: "آشکارشدن کلمه‌به‌کلمه" },
+  { id: "combo_epic", label: "ترکیبی حماسی (زوم + چرخش + پرش)" },
   { id: "fade", label: "محو نرم (Fade)" },
 ];
 
@@ -201,7 +298,19 @@ export interface MemePreset {
   id: Exclude<MemeId, "custom">;
   name: string;
   kind: "image" | "card" | "sticker";
-  group: "image" | "fa" | "en" | "sticker";
+  group:
+    | "ir_meme"
+    | "en_meme"
+    | "gif"
+    | "image"
+    | "fa"
+    | "en"
+    | "sticker"
+    | "football"
+    | "gaming"
+    | "reaction"
+    | "challenge"
+    | "animated";
   dir?: "rtl" | "ltr";
   imageUrl?: string;
   badgeText?: string;
@@ -210,9 +319,217 @@ export interface MemePreset {
   cardAccent?: string;
   defaultCaption: string;
   suggestedSfx: SfxId;
+  tags?: string[];
+  animated?: boolean;
+  gifEffect?: "bounce" | "shake" | "wobble" | "zoom_loop" | "glitch" | "spin_pop";
 }
 
 export const MEME_PRESETS: MemePreset[] = [
+  // Iranian Viral Social Media Memes
+  {
+    id: "ir_tea_drama",
+    name: "چای پرید تو گلوم!",
+    kind: "image",
+    group: "ir_meme",
+    imageUrl: "/src/assets/images/viral_ir_tea_drama_1798461691745.jpg",
+    defaultCaption: "وسط چایی یهو اینو شنیدم!",
+    suggestedSfx: "record_scratch",
+    tags: ["ایرانی", "وایرال", "چای", "شوک", "خنده", "اینستا"],
+    animated: true,
+    gifEffect: "zoom_loop",
+  },
+  {
+    id: "ir_tahdig_king",
+    name: "سلطان ته‌دیگ!",
+    kind: "image",
+    group: "ir_meme",
+    imageUrl: "/src/assets/images/viral_ir_tahdig_king_1798461692392.jpg",
+    defaultCaption: "وقتی کل ته‌دیگ مال خودته!",
+    suggestedSfx: "victory_fanfare",
+    tags: ["ایرانی", "وایرال", "ته‌دیگ", "غذا", "خنده", "طنز"],
+    animated: true,
+    gifEffect: "bounce",
+  },
+  {
+    id: "ir_taxi_math",
+    name: "مغزم ارور داد!",
+    kind: "image",
+    group: "ir_meme",
+    imageUrl: "/src/assets/images/viral_ir_math_error_1798461693650.jpg",
+    defaultCaption: "حساب و کتابش درنمیاد داداش!",
+    suggestedSfx: "glitch_sfx",
+    tags: ["ایرانی", "وایرال", "ریاضی", "گیج", "خنده", "طنز"],
+    animated: true,
+    gifEffect: "wobble",
+  },
+
+  // Global Viral Social Media Memes
+  {
+    id: "en_this_is_fine",
+    name: "This Is Fine",
+    kind: "image",
+    group: "en_meme",
+    dir: "ltr",
+    imageUrl: "/src/assets/images/viral_this_is_fine_1798461674999.jpg",
+    defaultCaption: "همه‌چی تحت کنترله...!",
+    suggestedSfx: "badumtss",
+    tags: ["خارجی", "وایرال", "this is fine", "آتیش", "شوک", "گیف"],
+    animated: true,
+    gifEffect: "zoom_loop",
+  },
+  {
+    id: "en_skeleton_wait",
+    name: "Still Waiting",
+    kind: "image",
+    group: "en_meme",
+    dir: "ltr",
+    imageUrl: "/src/assets/images/viral_waiting_skeleton_1798461674076.jpg",
+    defaultCaption: "هنوز منتظرم...!",
+    suggestedSfx: "sad_trombone",
+    tags: ["خارجی", "وایرال", "اسکلت", "انتظار", "خنده", "گیف"],
+    animated: true,
+    gifEffect: "wobble",
+  },
+  {
+    id: "en_sigma_hero",
+    name: "Sigma / Chad Mode",
+    kind: "image",
+    group: "en_meme",
+    dir: "ltr",
+    imageUrl: "/src/assets/images/viral_sigma_gigachad_1798461672681.jpg",
+    defaultCaption: "آروم و حرفه‌ای...",
+    suggestedSfx: "bass_drop",
+    tags: ["خارجی", "وایرال", "سیگما", "chad", "گنگ", "گیف"],
+    animated: true,
+    gifEffect: "zoom_loop",
+  },
+
+  // New Animated GIF-Style Iranian & Foreign Reaction Cards
+  {
+    id: "ir_gif_salam",
+    name: "سلام بر شما!",
+    kind: "sticker",
+    group: "gif",
+    emoji: "👋",
+    badgeText: "سلام بر شما!",
+    cardBg: "#064E3B",
+    cardAccent: "#6EE7B7",
+    defaultCaption: "خوش اومدید بچه‌ها!",
+    suggestedSfx: "pop",
+    tags: ["گیف", "ایرانی", "سلام", "طنز"],
+    animated: true,
+    gifEffect: "bounce",
+  },
+  {
+    id: "ir_gif_khoobe",
+    name: "عجب چیزی شد!",
+    kind: "sticker",
+    group: "gif",
+    emoji: "🤯",
+    badgeText: "عجب چیزی شد!",
+    cardBg: "#312E81",
+    cardAccent: "#FDE047",
+    defaultCaption: "خدایی خیلی خفن بود",
+    suggestedSfx: "cinematic_impact",
+    tags: ["گیف", "ایرانی", "تعجب", "طنز"],
+    animated: true,
+    gifEffect: "zoom_loop",
+  },
+  {
+    id: "ir_gif_vaghean",
+    name: "واقعاً جدی میگی؟",
+    kind: "sticker",
+    group: "gif",
+    emoji: "🤨",
+    badgeText: "جدی میگی؟!",
+    cardBg: "#422006",
+    cardAccent: "#FBBF24",
+    defaultCaption: "دروغ نباشه فقط",
+    suggestedSfx: "record_scratch",
+    tags: ["گیف", "ایرانی", "شک", "خنده"],
+    animated: true,
+    gifEffect: "wobble",
+  },
+  {
+    id: "ir_gif_bodo",
+    name: "بدو که دیر شد!",
+    kind: "sticker",
+    group: "gif",
+    emoji: "🏃",
+    badgeText: "بدو دیر شد!",
+    cardBg: "#7C2D12",
+    cardAccent: "#FDBA74",
+    defaultCaption: "فرارررر!",
+    suggestedSfx: "whoosh",
+    tags: ["گیف", "ایرانی", "فرار", "طنز"],
+    animated: true,
+    gifEffect: "shake",
+  },
+  {
+    id: "en_gif_mindblown",
+    name: "BOOM Mind Blown",
+    kind: "sticker",
+    group: "gif",
+    dir: "ltr",
+    emoji: "💥",
+    badgeText: "MIND BLOWN!",
+    cardBg: "#450A0A",
+    cardAccent: "#FCD34D",
+    defaultCaption: "مغز ترکید!",
+    suggestedSfx: "boom",
+    tags: ["گیف", "خارجی", "انفجار", "وایرال"],
+    animated: true,
+    gifEffect: "shake",
+  },
+  {
+    id: "en_gif_nope",
+    name: "NOPE!",
+    kind: "sticker",
+    group: "gif",
+    dir: "ltr",
+    emoji: "🙅",
+    badgeText: "NOPE!",
+    cardBg: "#1F2937",
+    cardAccent: "#F87171",
+    defaultCaption: "اصلاً و ابداً!",
+    suggestedSfx: "funny_boing",
+    tags: ["گیف", "خارجی", "nope", "طنز"],
+    animated: true,
+    gifEffect: "spin_pop",
+  },
+  {
+    id: "en_gif_bruh_spin",
+    name: "BRUH 360",
+    kind: "sticker",
+    group: "gif",
+    dir: "ltr",
+    emoji: "💀",
+    badgeText: "BRUH...",
+    cardBg: "#0F172A",
+    cardAccent: "#38BDF8",
+    defaultCaption: "واقعاً چه کاری بود؟",
+    suggestedSfx: "glitch_sfx",
+    tags: ["گیف", "خارجی", "bruh", "اسکلت"],
+    animated: true,
+    gifEffect: "glitch",
+  },
+  {
+    id: "en_gif_sheesh",
+    name: "SHEESH!",
+    kind: "sticker",
+    group: "gif",
+    dir: "ltr",
+    emoji: "🥶",
+    badgeText: "SHEESH!",
+    cardBg: "#083344",
+    cardAccent: "#67E8F9",
+    defaultCaption: "عجب حرکتی!",
+    suggestedSfx: "levelup",
+    tags: ["گیف", "خارجی", "sheesh", "وایرال"],
+    animated: true,
+    gifEffect: "bounce",
+  },
+
   // 8 Reaction Photo Memes
   {
     id: "shocked_cat",
@@ -685,6 +1002,62 @@ export const MEME_PRESETS: MemePreset[] = [
     defaultCaption: "امتیاز ۱۰ از ۱۰",
     suggestedSfx: "levelup",
   },
+  // Football Memes & Stickers
+  { id: "fb_golazo", name: "گولازو! (سوپرگل)", kind: "card", group: "football", emoji: "⚽", badgeText: "GOLAZO!", cardBg: "#064E3B", cardAccent: "#FBBF24", defaultCaption: "چه شوت غیرقابل مهاری!", suggestedSfx: "goal_horn", animated: true, tags: ["گل", "فوتبال", "تیم ما"] },
+  { id: "fb_var", name: "چک VAR", kind: "card", group: "football", emoji: "📺", badgeText: "VAR CHECK", cardBg: "#0C4A6E", cardAccent: "#38BDF8", defaultCaption: "بررسی صحنه آهسته", suggestedSfx: "whistle_ref", animated: true, tags: ["فوتبال", "داور"] },
+  { id: "fb_red_card", name: "کارت قرمز مستقیم", kind: "card", group: "football", emoji: "🟥", badgeText: "اخراج!", cardBg: "#7F1D1D", cardAccent: "#FCA5A5", defaultCaption: "مستقیم بیرون!", suggestedSfx: "whistle_ref", animated: true, tags: ["فوتبال", "خطا"] },
+  { id: "fb_offside", name: "آفساید میلی‌متری", kind: "card", group: "football", emoji: "🚩", badgeText: "OFFSIDE!", cardBg: "#451A03", cardAccent: "#FB923C", defaultCaption: "پرچم بالا رفت!", suggestedSfx: "sad_fail_buzz", tags: ["فوتبال", "باخت"] },
+  { id: "fb_penalty", name: "پنالتی سرنوشت‌ساز", kind: "card", group: "football", emoji: "🥅", badgeText: "PENALTY", cardBg: "#1E1B4B", cardAccent: "#FDE047", defaultCaption: "نفس‌ها حبس شد", suggestedSfx: "heartbeat", tags: ["فوتبال", "هیجان"] },
+  // Gaming Memes
+  { id: "gm_headshot", name: "هدشات تمیز", kind: "card", group: "gaming", dir: "ltr", emoji: "🎯", badgeText: "HEADSHOT!", cardBg: "#450A0A", cardAccent: "#F87171", defaultCaption: "تک‌تیراندازی دقیق", suggestedSfx: "punch_hit", animated: true, tags: ["گیم", "برد"] },
+  { id: "gm_clutch", name: "کلاچ غیرممکن", kind: "card", group: "gaming", dir: "ltr", emoji: "⚡", badgeText: "CLUTCH!", cardBg: "#1E1B4B", cardAccent: "#22D3EE", defaultCaption: "تنهایی همه رو زد!", suggestedSfx: "victory_fanfare", animated: true, tags: ["گیم", "پیروزی"] },
+  { id: "gm_noob", name: "نوب محض", kind: "card", group: "gaming", dir: "ltr", emoji: "🕹️", badgeText: "NOOB ALERT", cardBg: "#3F3F46", cardAccent: "#FACC15", defaultCaption: "این چه حرکتی بود؟", suggestedSfx: "mario_lose_retro", tags: ["گیم", "طنز", "شکست"] },
+  { id: "gm_lag", name: "لگ اینترنت!", kind: "card", group: "gaming", emoji: "📶", badgeText: "LAG 999ms", cardBg: "#431407", cardAccent: "#FB923C", defaultCaption: "پینگ رفت رو فضا", suggestedSfx: "glitch_sfx", animated: true, tags: ["گیم", "فیل"] },
+  { id: "gm_victory", name: "پیروزی! (VICTORY)", kind: "card", group: "gaming", dir: "ltr", emoji: "🏅", badgeText: "VICTORY", cardBg: "#064E3B", cardAccent: "#6EE7B7", defaultCaption: "برد شیرین!", suggestedSfx: "victory_fanfare", animated: true, tags: ["گیم", "برد"] },
+  { id: "gm_defeat", name: "شکست! (GAME OVER)", kind: "card", group: "gaming", dir: "ltr", emoji: "💔", badgeText: "GAME OVER", cardBg: "#3B0A1A", cardAccent: "#FB7185", defaultCaption: "دوباره تلاش کن", suggestedSfx: "mario_lose_retro", tags: ["گیم", "باخت", "ماریو"] },
+  // Reaction Memes
+  { id: "rx_jawdrop", name: "فک افتاد پایین", kind: "card", group: "reaction", emoji: "😲", badgeText: "شوک کامل!", cardBg: "#312E81", cardAccent: "#FDE047", defaultCaption: "اصلاً انتظارش نداشتم", suggestedSfx: "gasp_shock", animated: true, tags: ["واکنش", "تعجب"] },
+  { id: "rx_cringe", name: "کرینج خالص", kind: "card", group: "reaction", emoji: "😬", badgeText: "CRINGE...", cardBg: "#3B0764", cardAccent: "#F0ABFC", defaultCaption: "چشمام سوخت!", suggestedSfx: "record_scratch", tags: ["واکنش", "طنز"] },
+  { id: "rx_bigbrain", name: "مغز نابغه", kind: "card", group: "reaction", emoji: "🧠", badgeText: "IQ 9999", cardBg: "#0C4A6E", cardAccent: "#7DD3FC", defaultCaption: "عقل کل وارد شد", suggestedSfx: "coin_pickup", animated: true, tags: ["واکنش", "هوش"] },
+  { id: "rx_plot_twist", name: "پیچش داستانی!", kind: "card", group: "reaction", emoji: "🔄", badgeText: "PLOT TWIST!", cardBg: "#1E1B4B", cardAccent: "#F59E0B", defaultCaption: "برگ‌ها ریخت", suggestedSfx: "dramatic_hit", animated: true, tags: ["واکنش", "تعجب"] },
+  // Challenge Memes
+  { id: "ch_impossible", name: "چالش غیرممکن", kind: "card", group: "challenge", emoji: "🔥", badgeText: "IMPOSSIBLE", cardBg: "#7C2D12", cardAccent: "#FDE047", defaultCaption: "هیچ‌کس از پسش برنمیاد", suggestedSfx: "airhorn", animated: true, tags: ["چالش", "هیجان"] },
+  { id: "ch_round_final", name: "راند فینال!", kind: "card", group: "challenge", emoji: "🥊", badgeText: "FINAL ROUND", cardBg: "#450A0A", cardAccent: "#FBBF24", defaultCaption: "لحظه تعیین‌کننده", suggestedSfx: "countdown_beep", animated: true, tags: ["چالش", "مسابقه"] },
+  { id: "ch_fail_count", name: "فیل پشت فیل", kind: "card", group: "challenge", emoji: "📉", badgeText: "FAIL +1", cardBg: "#27272A", cardAccent: "#F87171", defaultCaption: "دوباره خراب شد", suggestedSfx: "bonk_hit", tags: ["چالش", "شکست"] },
+  { id: "ch_win_streak", name: "برد متوالی", kind: "card", group: "challenge", emoji: "📈", badgeText: "WIN STREAK", cardBg: "#064E3B", cardAccent: "#34D399", defaultCaption: "توقف‌ناپذیر!", suggestedSfx: "levelup", animated: true, tags: ["چالش", "پیروزی"] },
+  // Animated Emojis, Cartoon Elements & Arrows/Annotations
+  { id: "an_laugh_face", name: "ایموجی خنده متحرک", kind: "sticker", group: "animated", emoji: "😂", badgeText: "HAHA!", cardBg: "#422006", cardAccent: "#FDE047", defaultCaption: "از خنده ترکیدم", suggestedSfx: "laugh_track", animated: true, tags: ["ایموجی", "متحرک", "خنده"] },
+  { id: "an_shock_face", name: "ایموجی شوک متحرک", kind: "sticker", group: "animated", emoji: "🤯", badgeText: "BOOM!", cardBg: "#4C0519", cardAccent: "#FB7185", defaultCaption: "مغزم ترکید", suggestedSfx: "boom", animated: true, tags: ["ایموجی", "متحرک", "تعجب"] },
+  { id: "an_fire_ring", name: "حلقه آتش متحرک", kind: "sticker", group: "animated", emoji: "🔥", badgeText: "ON FIRE", cardBg: "#431407", cardAccent: "#FB923C", defaultCaption: "داغ و وایرال", suggestedSfx: "whoosh_deep", animated: true, tags: ["افکت", "متحرک"] },
+  { id: "an_sparkle_wow", name: "درخشش کارتونی", kind: "sticker", group: "animated", emoji: "✨", badgeText: "WOW!", cardBg: "#1E1B4B", cardAccent: "#FDE68A", defaultCaption: "چقدر تمیز!", suggestedSfx: "coin_pickup", animated: true, tags: ["کارتونی", "متحرک"] },
+  { id: "an_arrow_right", name: "فلش اشاره راست", kind: "sticker", group: "animated", emoji: "➡️", badgeText: "اینجا!", cardBg: "#451A03", cardAccent: "#F59E0B", defaultCaption: "دقت کن به این", suggestedSfx: "pop", animated: true, tags: ["فلش", "علامت", "توضیح"] },
+  { id: "an_arrow_down", name: "فلش اشاره پایین", kind: "sticker", group: "animated", emoji: "⬇️", badgeText: "نگاه کن", cardBg: "#0C4A6E", cardAccent: "#38BDF8", defaultCaption: "مهم!", suggestedSfx: "pop", animated: true, tags: ["فلش", "علامت", "توضیح"] },
+  { id: "an_circle_focus", name: "نشانه فوکوس دایره‌ای", kind: "sticker", group: "animated", emoji: "⭕", badgeText: "مهم!", cardBg: "#450A0A", cardAccent: "#EF4444", defaultCaption: "سوژه اصلی", suggestedSfx: "camera_zoom", animated: true, tags: ["نشانه", "علامت"] },
+  { id: "an_bang_comic", name: "انفجار کارتونی BANG!", kind: "sticker", group: "animated", emoji: "💥", badgeText: "BANG!", cardBg: "#7C2D12", cardAccent: "#FDE047", defaultCaption: "ضربه محکم!", suggestedSfx: "punch_hit", animated: true, tags: ["کارتونی", "ضربه"] },
+  { id: "an_pow_comic", name: "افکت کمیک POW!", kind: "sticker", group: "animated", emoji: "⚡", badgeText: "POW!", cardBg: "#3B0764", cardAccent: "#38BDF8", defaultCaption: "بنگ!", suggestedSfx: "bonk_hit", animated: true, tags: ["کارتونی", "واکنش"] },
+  { id: "an_question_mark", name: "علامت سؤال بزرگ", kind: "sticker", group: "animated", emoji: "❓", badgeText: "چرا؟!", cardBg: "#1E1B4B", cardAccent: "#FBBF24", defaultCaption: "چی شد اینجا؟", suggestedSfx: "funny_boing", animated: true, tags: ["علامت", "تعجب"] },
+  // Expanded Persian & English Viral Memes
+  { id: "fa_ajab", name: "عجب داستانی شد!", kind: "card", group: "fa", badgeText: "عجب داستانی!", cardBg: "#312E81", cardAccent: "#FBBF24", defaultCaption: "اصلاً فکرشو نمی‌کردم", suggestedSfx: "dramatic_hit", animated: true, tags: ["فارسی", "واکنش", "تعجب"] },
+  { id: "fa_ya_ali", name: "یا خدا این دیگه چیه", kind: "card", group: "fa", badgeText: "یا خدا!", cardBg: "#450A0A", cardAccent: "#F87171", defaultCaption: "اوضاع خیط شد", suggestedSfx: "gasp_shock", animated: true, tags: ["فارسی", "تعجب", "ترس"] },
+  { id: "fa_bah_bah", name: "به به چه حرکتی!", kind: "card", group: "fa", badgeText: "به به!", cardBg: "#064E3B", cardAccent: "#6EE7B7", defaultCaption: "لذت بردیم واقعاً", suggestedSfx: "applause", tags: ["فارسی", "خنده", "برد"] },
+  { id: "fa_natoonestam", name: "نتونستم جلو خودمو بگیرم", kind: "card", group: "fa", badgeText: "باختم!", cardBg: "#4C0519", cardAccent: "#FB7185", defaultCaption: "یه لحظه خنده‌م گرفت", suggestedSfx: "sad_trombone", tags: ["فارسی", "چالش", "خنده"] },
+  { id: "fa_chera", name: "آخه چرا این‌جوری شد؟", kind: "card", group: "fa", badgeText: "آخه چرا؟", cardBg: "#1E293B", cardAccent: "#38BDF8", defaultCaption: "منطق کجا رفت؟", suggestedSfx: "funny_boing", tags: ["فارسی", "ناامیدی", "طنز"] },
+  { id: "fa_berim", name: "بزن بریم آتیش!", kind: "card", group: "fa", badgeText: "بزن بریم!", cardBg: "#7C2D12", cardAccent: "#FDE047", defaultCaption: "شروع طوفانی", suggestedSfx: "whoosh_deep", animated: true, tags: ["فارسی", "هیجان"] },
+  { id: "en_wait_a_minute", name: "WAIT A MINUTE", kind: "card", group: "en", dir: "ltr", badgeText: "WAIT A MINUTE...", cardBg: "#1E1B4B", cardAccent: "#FDE047", defaultCaption: "یه لحظه صبر کن ببینم!", suggestedSfx: "record_scratch", animated: true, tags: ["انگلیسی", "تعجب", "واکنش"] },
+  { id: "en_oof", name: "BIG OOF", kind: "card", group: "en", dir: "ltr", badgeText: "BIG OOF!", cardBg: "#450A0A", cardAccent: "#FB923C", defaultCaption: "دردناک بود!", suggestedSfx: "bonk_hit", tags: ["انگلیسی", "باخت", "گیم"] },
+  { id: "en_no_way", name: "NO WAY!", kind: "card", group: "en", dir: "ltr", badgeText: "NO WAY!", cardBg: "#3B0764", cardAccent: "#38BDF8", defaultCaption: "غیرممکنه!", suggestedSfx: "gasp_shock", animated: true, tags: ["انگلیسی", "تعجب"] },
+  { id: "en_pog", name: "POGGERS", kind: "card", group: "en", dir: "ltr", badgeText: "POGGERS!", cardBg: "#064E3B", cardAccent: "#FACC15", defaultCaption: "عجب حرکت نابی!", suggestedSfx: "levelup", animated: true, tags: ["انگلیسی", "گیم", "برد"] },
+  { id: "en_big_w", name: "MASSIVE W", kind: "card", group: "en", dir: "ltr", badgeText: "MASSIVE W", cardBg: "#065F46", cardAccent: "#6EE7B7", defaultCaption: "برد سنگین و تمیز", suggestedSfx: "victory_fanfare", animated: true, tags: ["انگلیسی", "برد"] },
+  { id: "en_big_l", name: "HUGE L", kind: "card", group: "en", dir: "ltr", badgeText: "HUGE L", cardBg: "#7F1D1D", cardAccent: "#FCA5A5", defaultCaption: "باخت تلخ", suggestedSfx: "sad_fail_buzz", tags: ["انگلیسی", "باخت", "ناامیدی"] },
+  // Extra Expressive Emotions & Sports/Gaming
+  { id: "rx_angry_steam", name: "عصبانی و جوش آورده", kind: "sticker", group: "reaction", emoji: "🤬", badgeText: "عصبانیت!", cardBg: "#450A0A", cardAccent: "#EF4444", defaultCaption: "دیگه تحملم تموم شد!", suggestedSfx: "boom", animated: true, tags: ["واکنش", "عصبانیت", "فیل"] },
+  { id: "rx_disappointed", name: "ناامیدی مطلق", kind: "sticker", group: "reaction", emoji: "😞", badgeText: "حیف شد...", cardBg: "#1F2937", cardAccent: "#94A3B8", defaultCaption: "انتظار بیشتری داشتم", suggestedSfx: "sad_trombone", tags: ["واکنش", "ناامیدی", "غمگین"] },
+  { id: "rx_cry_rain", name: "غمگین و بارونی", kind: "sticker", group: "reaction", emoji: "😭", badgeText: "وای گریه...", cardBg: "#172554", cardAccent: "#60A5FA", defaultCaption: "دل آدم می‌سوزه", suggestedSfx: "sad_trombone", animated: true, tags: ["واکنش", "غمگین", "باخت"] },
+  { id: "rx_laugh_tears", name: "انفجار خنده با اشک", kind: "sticker", group: "reaction", emoji: "🤣", badgeText: "ترکیدم!", cardBg: "#422006", cardAccent: "#FDE047", defaultCaption: "دیگه نفسم بالا نمیاد", suggestedSfx: "laugh_track", animated: true, tags: ["واکنش", "خنده", "طنز"] },
+  { id: "fb_hattrick", name: "هت‌تریک تاریخی!", kind: "card", group: "football", emoji: "🎩", badgeText: "HAT-TRICK!", cardBg: "#064E3B", cardAccent: "#FDE047", defaultCaption: "سه گل پشت سر هم!", suggestedSfx: "crowd_cheer", animated: true, tags: ["فوتبال", "گل", "برد"] },
+  { id: "fb_save_pro", name: "سیو دیوانه‌وار!", kind: "card", group: "football", emoji: "🧤", badgeText: "WHAT A SAVE!", cardBg: "#0C4A6E", cardAccent: "#38BDF8", defaultCaption: "دروازه‌بان نجات داد!", suggestedSfx: "gasp_shock", animated: true, tags: ["فوتبال", "سیو"] },
+  { id: "gm_respawn", name: "ریسپاون دوباره", kind: "card", group: "gaming", dir: "ltr", emoji: "♻️", badgeText: "RESPAWN...", cardBg: "#1E1B4B", cardAccent: "#A5B4FC", defaultCaption: "دوباره از اول", suggestedSfx: "rewind", tags: ["گیم", "باخت"] },
+  { id: "gm_boss_music", name: "شروع موزیک باس!", kind: "card", group: "gaming", emoji: "👹", badgeText: "BOSS FIGHT", cardBg: "#3B0764", cardAccent: "#FB7185", defaultCaption: "الان جدی شد!", suggestedSfx: "dramatic_hit", animated: true, tags: ["گیم", "تنش", "هیجان"] },
 ];
 
 export const TEXT_STYLE_PRESETS: Array<{
@@ -764,6 +1137,75 @@ export const TEXT_STYLE_PRESETS: Array<{
     defaultColor: "#F59E0B",
     previewClass: "font-bold bg-amber-500 text-slate-950 px-2.5 py-0.5 rounded-full",
   },
+  // 7 New Advanced Typography Styles
+  {
+    id: "text_3d",
+    name: "متن سه‌بعدی (3D)",
+    sample: "سه بعدی خفن!",
+    defaultColor: "#FBBF24",
+    previewClass: "font-black text-amber-300 drop-shadow-[3px_3px_0_rgba(120,53,15,0.95)]",
+  },
+  {
+    id: "gradient_pop",
+    name: "گرادیانت رنگین",
+    sample: "رنگ ترکیبی جذاب",
+    defaultColor: "#F472B6",
+    previewClass: "font-black bg-gradient-to-l from-amber-300 via-pink-400 to-cyan-300 bg-clip-text text-transparent",
+  },
+  {
+    id: "outlined_shadow",
+    name: "سایه و حاشیه ضخیم",
+    sample: "تیتر واضح و خوانا",
+    defaultColor: "#FFFFFF",
+    previewClass: "font-extrabold text-white drop-shadow-[0_2px_6px_rgba(0,0,0,1)]",
+  },
+  {
+    id: "glass_card",
+    name: "متن شیشه‌ای (Glass)",
+    sample: "کارت شیشه‌ای مدرن",
+    defaultColor: "#E0F2FE",
+    previewClass: "font-bold text-white bg-white/15 backdrop-blur-md border border-white/30 px-2 py-0.5 rounded-lg",
+  },
+  {
+    id: "metallic_chrome",
+    name: "فلزی و کرومی",
+    sample: "افکت کروم نقره‌ای",
+    defaultColor: "#E2E8F0",
+    previewClass: "font-black bg-gradient-to-b from-white via-slate-300 to-slate-500 bg-clip-text text-transparent",
+  },
+  {
+    id: "embossed",
+    name: "افکت برجسته (Emboss)",
+    sample: "متن برجسته شیک",
+    defaultColor: "#F8FAFC",
+    previewClass: "font-extrabold text-slate-100 drop-shadow-[0_1px_0_rgba(255,255,255,0.65)]",
+  },
+  {
+    id: "animated_bg",
+    name: "پس‌زمینه متحرک نوری",
+    sample: "کادر رنگی متحرک",
+    defaultColor: "#22D3EE",
+    previewClass: "font-extrabold text-white bg-gradient-to-r from-indigo-600 via-fuchsia-600 to-amber-500 px-2.5 py-0.5 rounded-md",
+  },
+];
+
+export const FONT_FAMILY_PRESETS: Array<{
+  id: string;
+  label: string;
+  cssFamily: string;
+  lang: "fa" | "en";
+}> = [
+  { id: "vazirmatn", label: "وزیرمتن (استاندارد)", cssFamily: '"Vazirmatn", sans-serif', lang: "fa" },
+  { id: "lalezar", label: "لاله‌زار (تیتر طنز و یوتیوب)", cssFamily: '"Lalezar", "Vazirmatn", sans-serif', lang: "fa" },
+  { id: "readex", label: "ریدکس پرو (مدرن)", cssFamily: '"Readex Pro", "Vazirmatn", sans-serif', lang: "fa" },
+  { id: "amiri", label: "امیری (کلاسیک/سینمایی)", cssFamily: '"Amiri", serif', lang: "fa" },
+  { id: "nastaliq", label: "نستعلیق (شعر و عنوان)", cssFamily: '"Noto Nastaliq Urdu", "Amiri", serif', lang: "fa" },
+  { id: "anton", label: "Anton (پانچ انگلیسی)", cssFamily: '"Anton", Impact, sans-serif', lang: "en" },
+  { id: "bebas", label: "Bebas Neue (سینمایی)", cssFamily: '"Bebas Neue", sans-serif', lang: "en" },
+  { id: "oswald", label: "Oswald (تیتر ورزشی)", cssFamily: '"Oswald", sans-serif', lang: "en" },
+  { id: "marker", label: "Permanent Marker (کمیک)", cssFamily: '"Permanent Marker", cursive', lang: "en" },
+  { id: "pacifico", label: "Pacifico (فانتزی)", cssFamily: '"Pacifico", cursive', lang: "en" },
+  { id: "mono", label: "JetBrains Mono (کد/گیم)", cssFamily: '"JetBrains Mono", monospace', lang: "en" },
 ];
 
 export const TEXT_COLOR_SWATCHES: Array<{ label: string; hex: string }> = [
@@ -1011,6 +1453,66 @@ export function createInitialStateForMode(
       sfxLast: "boom",
       rampIdx: 2,
       rampPreset: "hero_slow",
+    },
+    vlog: {
+      labels: ["شروع روز و معرفی ماجرا", "حرکت سریع در مسیر", "لحظه صمیمی و خنده‌دار", "جمع‌بندی روز"],
+      cats: ["intro", "climax", "laugh", "climax"],
+      titleText: "ولاگ روزمره جدید",
+      memeId: "cool_dog",
+      memeCaption: "حس‌وحال عالی!",
+      sfxLast: "pop",
+      rampIdx: 1,
+      rampPreset: "montage",
+    },
+    reaction: {
+      labels: ["معرفی ویدیوی مورد بررسی", "اولین شوک و واکنش", "مکث و کامنتری طنز", "امتیاز نهایی به ویدیو"],
+      cats: ["intro", "climax", "laugh", "climax"],
+      titleText: "ری‌اکشن زنده!",
+      memeId: "mind_blown",
+      memeCaption: "واقعاً جدی؟",
+      sfxLast: "badumtss",
+      rampIdx: 1,
+      rampPreset: "hero_slow",
+    },
+    podcast: {
+      labels: ["سؤال شروع گفتگو", "داستان جذاب مهمان", "نکته طلایی و بحث داغ", "جمع‌بندی و پیام آخر"],
+      cats: ["dialogue", "climax", "climax", "laugh"],
+      titleText: "پادکست و گپ خودمونی",
+      memeId: "verified",
+      memeCaption: "نکته طلایی",
+      sfxLast: "pop",
+      rampIdx: 2,
+      rampPreset: "hero_slow",
+    },
+    tech: {
+      labels: ["نتیجه تست در شروع", "آنباکس و نگاه سریع", "مقایسه مستقیم عملکرد", "ارزش خرید نهایی"],
+      cats: ["intro", "climax", "climax", "climax"],
+      titleText: "بررسی واقعی و مقایسه",
+      memeId: "verified",
+      memeCaption: "تأیید شده",
+      sfxLast: "levelup",
+      rampIdx: 1,
+      rampPreset: "flash_in",
+    },
+    horror: {
+      labels: ["شروع ماجرای رازآلود", "نشانه‌های عجیب اول", "اوج تعلیق و پیچش", "پایان ضربه‌دار"],
+      cats: ["intro", "climax", "fail", "climax"],
+      titleText: "پرونده رازآلود",
+      memeId: "to_be_continued",
+      memeCaption: "ادامه دارد...",
+      sfxLast: "suspense",
+      rampIdx: 2,
+      rampPreset: "bullet_time",
+    },
+    cooking: {
+      labels: ["نمایش غذای نهایی", "آماده‌سازی سریع مواد", "پخت و لحظه حساس", "تست اولین لقمه و امتیاز"],
+      cats: ["intro", "climax", "fail", "laugh"],
+      titleText: "آشپزی و تست طعم",
+      memeId: "stk_fire",
+      memeCaption: "عالی شد!",
+      sfxLast: "applause",
+      rampIdx: 1,
+      rampPreset: "montage",
     },
   };
 
