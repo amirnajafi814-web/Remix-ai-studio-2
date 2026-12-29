@@ -24,6 +24,7 @@ import {
   deterministicRand,
   interpolateMotionKeyframes,
 } from "./creativeOps";
+import { computeEyeContactAdjustment } from "./cropPresets";
 import { drawDemoFacecamFrame, drawDemoSourceFrame } from "./demoCanvas";
 import {
   DEFAULT_TRACK_IDS,
@@ -798,6 +799,146 @@ export function renderCompositeFrame(params: RenderFrameParams) {
         ctx.scale(squeeze, 0.88 + 0.12 * squeeze);
         ctx.drawImage(offscreenCanvas, -width / 2, -height / 2, width, height);
         ctx.restore();
+      } else if (transKind === "blur_cross") {
+        const amt = 1 - effectiveEaseOut;
+        const blurPx = Math.round(amt * 18);
+        ctx.save();
+        ctx.filter = blurPx > 0 ? `blur(${blurPx}px)` : "none";
+        ctx.globalAlpha = 1 - amt * 0.45;
+        ctx.drawImage(offscreenCanvas, 0, 0, width, height);
+        ctx.restore();
+        ctx.fillStyle = `rgba(255,255,255,${(amt * 0.16).toFixed(3)})`;
+        ctx.fillRect(0, 0, width, height);
+      } else if (transKind === "zoom_punch") {
+        const amt = 1 - effectiveEaseOut;
+        const z = 1 + amt * 0.55;
+        ctx.save();
+        ctx.translate(width / 2, height / 2);
+        ctx.scale(z, z);
+        ctx.drawImage(offscreenCanvas, -width / 2, -height / 2, width, height);
+        ctx.restore();
+        ctx.fillStyle = `rgba(255,255,255,${(amt * 0.25).toFixed(3)})`;
+        ctx.fillRect(0, 0, width, height);
+      } else if (transKind === "rgb_warp") {
+        const amt = 1 - effectiveEaseOut;
+        const split = Math.round(amt * width * 0.025);
+        ctx.save();
+        ctx.globalCompositeOperation = "screen";
+        ctx.globalAlpha = amt * 0.6;
+        ctx.drawImage(offscreenCanvas, -split, 0, width, height);
+        ctx.drawImage(offscreenCanvas, split, 0, width, height);
+        ctx.restore();
+        ctx.fillStyle = `rgba(0,229,255,${(amt * 0.12).toFixed(3)})`;
+        ctx.fillRect(0, 0, width, height);
+      } else if (transKind === "flip_page") {
+        const amt = 1 - effectiveEaseOut;
+        const flipScale = Math.max(0.05, Math.abs(Math.cos(amt * Math.PI * 0.5)));
+        ctx.fillStyle = "#06080D";
+        ctx.fillRect(0, 0, width, height);
+        ctx.save();
+        ctx.translate(width / 2, height / 2);
+        ctx.scale(flipScale, 1 - amt * 0.12);
+        ctx.drawImage(offscreenCanvas, -width / 2, -height / 2, width, height);
+        ctx.restore();
+      } else if (transKind === "flash_cut") {
+        const amt = 1 - effectiveEaseOut;
+        const flash = Math.pow(amt, 0.7);
+        const grad = ctx.createRadialGradient(
+          width / 2,
+          height / 2,
+          width * 0.05,
+          width / 2,
+          height / 2,
+          width * 0.75
+        );
+        grad.addColorStop(0, `rgba(224,242,254,${(flash * 0.95).toFixed(3)})`);
+        grad.addColorStop(1, `rgba(56,189,248,${(flash * 0.55).toFixed(3)})`);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, width, height);
+      } else if (transKind === "slide_up") {
+        const amt = 1 - effectiveEaseOut;
+        ctx.fillStyle = "#05070A";
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(offscreenCanvas, 0, -height * amt, width, height);
+      } else if (transKind === "slide_down") {
+        const amt = 1 - effectiveEaseOut;
+        ctx.fillStyle = "#05070A";
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(offscreenCanvas, 0, height * amt, width, height);
+      } else if (transKind === "cinematic_dip") {
+        const amt = 1 - effectiveEaseOut;
+        ctx.fillStyle = `rgba(4,6,10,${(amt * 0.92).toFixed(3)})`;
+        ctx.fillRect(0, 0, width, height);
+      } else if (transKind === "blur_cross") {
+        const amt = 1 - effectiveEaseOut;
+        const blurPx = Math.round(amt * 18);
+        ctx.save();
+        ctx.filter = blurPx > 0 ? `blur(${blurPx}px)` : "none";
+        ctx.globalAlpha = 1 - amt * 0.45;
+        ctx.drawImage(offscreenCanvas, 0, 0, width, height);
+        ctx.restore();
+        ctx.fillStyle = `rgba(255,255,255,${(amt * 0.16).toFixed(3)})`;
+        ctx.fillRect(0, 0, width, height);
+      } else if (transKind === "zoom_punch") {
+        const amt = 1 - effectiveEaseOut;
+        const z = 1 + amt * 0.55;
+        ctx.save();
+        ctx.translate(width / 2, height / 2);
+        ctx.scale(z, z);
+        ctx.drawImage(offscreenCanvas, -width / 2, -height / 2, width, height);
+        ctx.restore();
+        ctx.fillStyle = `rgba(255,255,255,${(amt * 0.25).toFixed(3)})`;
+        ctx.fillRect(0, 0, width, height);
+      } else if (transKind === "rgb_warp") {
+        const amt = 1 - effectiveEaseOut;
+        const split = Math.round(amt * width * 0.025);
+        ctx.save();
+        ctx.globalCompositeOperation = "screen";
+        ctx.globalAlpha = amt * 0.6;
+        ctx.drawImage(offscreenCanvas, -split, 0, width, height);
+        ctx.drawImage(offscreenCanvas, split, 0, width, height);
+        ctx.restore();
+        ctx.fillStyle = `rgba(0,229,255,${(amt * 0.12).toFixed(3)})`;
+        ctx.fillRect(0, 0, width, height);
+      } else if (transKind === "flip_page") {
+        const amt = 1 - effectiveEaseOut;
+        const flipScale = Math.max(0.05, Math.abs(Math.cos(amt * Math.PI * 0.5)));
+        ctx.fillStyle = "#06080D";
+        ctx.fillRect(0, 0, width, height);
+        ctx.save();
+        ctx.translate(width / 2, height / 2);
+        ctx.scale(flipScale, 1 - amt * 0.12);
+        ctx.drawImage(offscreenCanvas, -width / 2, -height / 2, width, height);
+        ctx.restore();
+      } else if (transKind === "flash_cut") {
+        const amt = 1 - effectiveEaseOut;
+        const flash = Math.pow(amt, 0.7);
+        const grad = ctx.createRadialGradient(
+          width / 2,
+          height / 2,
+          width * 0.05,
+          width / 2,
+          height / 2,
+          width * 0.75
+        );
+        grad.addColorStop(0, `rgba(224,242,254,${(flash * 0.95).toFixed(3)})`);
+        grad.addColorStop(1, `rgba(56,189,248,${(flash * 0.55).toFixed(3)})`);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, width, height);
+      } else if (transKind === "slide_up") {
+        const amt = 1 - effectiveEaseOut;
+        ctx.fillStyle = "#05070A";
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(offscreenCanvas, 0, -height * amt, width, height);
+      } else if (transKind === "slide_down") {
+        const amt = 1 - effectiveEaseOut;
+        ctx.fillStyle = "#05070A";
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(offscreenCanvas, 0, height * amt, width, height);
+      } else if (transKind === "cinematic_dip") {
+        const amt = 1 - effectiveEaseOut;
+        ctx.fillStyle = `rgba(4,6,10,${(amt * 0.92).toFixed(3)})`;
+        ctx.fillRect(0, 0, width, height);
       }
     } else if (layer.kind === "broll") {
       for (const clip of activeBroll) {
@@ -850,6 +991,9 @@ export function renderCompositeFrame(params: RenderFrameParams) {
   ctx.restore();
 }
 
+let brollKeyCanvas: HTMLCanvasElement | null = null;
+let brollKeyCtx: CanvasRenderingContext2D | null = null;
+
 function drawBrollOverlay(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -858,16 +1002,102 @@ function drawBrollOverlay(
   sourceTime: number,
   videoEl: HTMLVideoElement | null
 ) {
-  const boxW = Math.round(width * Math.max(0.16, Math.min(1, clip.width || 0.34)));
-  const boxH = Math.round(boxW * (9 / 16));
-  const cx = width * (clip.x ?? 0.24);
-  const cy = height * (clip.y ?? 0.26);
-  const x = cx - boxW / 2;
-  const y = cy - boxH / 2;
-  const radius = Math.round(Math.min(boxW, boxH) * 0.08);
+  const localT = sourceTime - clip.start;
+  const clipDur = Math.max(0.2, clip.end - clip.start);
+  const anim = computeOverlayAnimationTransform({
+    animIn: clip.animIn || "none",
+    animOut: clip.animOut || "none",
+    localTime: localT,
+    duration: clipDur,
+    animDuration: clip.animDuration ?? 0.32,
+    frameWidth: width,
+    frameHeight: height,
+  });
+
+  const baseW = Math.round(width * Math.max(0.14, Math.min(1, clip.width || 0.34)));
+  const isImage = clip.mediaKind === "image";
+  const imgEl = isImage && clip.objectUrl ? preloadImage(clip.objectUrl) : null;
+  const hasVideoFrame = !isImage && videoEl && videoEl.readyState >= 2;
+
+  const srcW = isImage
+    ? imgEl?.naturalWidth || baseW
+    : hasVideoFrame
+    ? videoEl!.videoWidth || baseW
+    : 16;
+  const srcH = isImage
+    ? imgEl?.naturalHeight || Math.round(baseW * (9 / 16))
+    : hasVideoFrame
+    ? videoEl!.videoHeight || Math.round(baseW * (9 / 16))
+    : 9;
+
+  const cropRect = clip.crop ? computeClipCropRect(srcW, srcH, clip.crop) : null;
+  const effW = cropRect ? cropRect.sw : srcW;
+  const effH = cropRect ? cropRect.sh : srcH;
+  const aspect = Math.max(0.3, Math.min(3.5, effW / Math.max(1, effH)));
+
+  const boxW = Math.round(baseW * anim.scale);
+  const boxH = Math.round(boxW / aspect);
+  const cx = width * (clip.x ?? 0.5) + anim.offsetX;
+  const cy = height * (clip.y ?? 0.5) + anim.offsetY;
+  const x = -boxW / 2;
+  const y = -boxH / 2;
+  const chromaActive = Boolean(clip.chromaKey?.enabled);
+  const radius = chromaActive ? 0 : Math.round(Math.min(boxW, boxH) * 0.08);
 
   ctx.save();
-  ctx.globalAlpha *= Math.max(0, Math.min(1, clip.opacity ?? 1));
+  ctx.globalAlpha *= Math.max(0, Math.min(1, (clip.opacity ?? 1) * anim.alpha));
+  ctx.translate(cx, cy);
+  if (Math.abs(anim.rotationDeg) > 0.05) {
+    ctx.rotate((anim.rotationDeg * Math.PI) / 180);
+  }
+
+  const drawSourceTo = (
+    targetCtx: CanvasRenderingContext2D,
+    dx: number,
+    dy: number,
+    dw: number,
+    dh: number
+  ) => {
+    const source = isImage ? imgEl : hasVideoFrame ? videoEl : null;
+    if (!source) return false;
+    if (cropRect) {
+      targetCtx.drawImage(source, cropRect.sx, cropRect.sy, cropRect.sw, cropRect.sh, dx, dy, dw, dh);
+    } else {
+      targetCtx.drawImage(source, dx, dy, dw, dh);
+    }
+    return true;
+  };
+
+  if (chromaActive && clip.chromaKey && (imgEl || hasVideoFrame)) {
+    // Process green/blue/custom-screen keying on a reused offscreen canvas
+    const kw = Math.max(48, Math.min(480, Math.round(boxW)));
+    const kh = Math.max(48, Math.min(480, Math.round(boxH)));
+    if (!brollKeyCanvas) {
+      brollKeyCanvas = document.createElement("canvas");
+      brollKeyCtx = brollKeyCanvas.getContext("2d", { willReadFrequently: true });
+    }
+    if (brollKeyCanvas.width !== kw || brollKeyCanvas.height !== kh) {
+      brollKeyCanvas.width = kw;
+      brollKeyCanvas.height = kh;
+    }
+    if (brollKeyCtx) {
+      brollKeyCtx.clearRect(0, 0, kw, kh);
+      if (drawSourceTo(brollKeyCtx, 0, 0, kw, kh)) {
+        try {
+          const imgData = brollKeyCtx.getImageData(0, 0, kw, kh);
+          applyChromaKeyToImageData(imgData.data, clip.chromaKey);
+          brollKeyCtx.putImageData(imgData, 0, 0);
+          ctx.drawImage(brollKeyCanvas, x, y, boxW, boxH);
+        } catch {
+          // CORS-tainted fallback: draw unkeyed
+          drawSourceTo(ctx, x, y, boxW, boxH);
+        }
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
   ctx.shadowColor = "rgba(0,0,0,0.62)";
   ctx.shadowBlur = 18;
   ctx.fillStyle = "#0F1219";
@@ -880,27 +1110,14 @@ function drawBrollOverlay(
   ctx.beginPath();
   ctx.roundRect(x, y, boxW, boxH, radius);
   ctx.clip();
-  if (videoEl && videoEl.readyState >= 2) {
-    ctx.translate(x, y);
-    drawCoverSource(
-      ctx,
-      videoEl,
-      videoEl.videoWidth || boxW,
-      videoEl.videoHeight || boxH,
-      boxW,
-      boxH,
-      1,
-      0,
-      0
-    );
-  } else {
+  const drew = drawSourceTo(ctx, x, y, boxW, boxH);
+  if (!drew) {
     // Sleek procedural B-roll frame for demo/placeholder cutaway
     const grad = ctx.createLinearGradient(x, y, x + boxW, y + boxH);
     grad.addColorStop(0, clip.accentColor || "#1E3A8A");
     grad.addColorStop(1, "#0F172A");
     ctx.fillStyle = grad;
     ctx.fillRect(x, y, boxW, boxH);
-    const localT = sourceTime - clip.start;
     const stripeX = x + ((localT * 90) % (boxW + 60)) - 30;
     ctx.fillStyle = "rgba(255,255,255,0.12)";
     ctx.fillRect(stripeX, y, 22, boxH);
@@ -909,7 +1126,7 @@ function drawBrollOverlay(
     ctx.textBaseline = "middle";
     ctx.fillStyle = "#F8FAFC";
     ctx.font = `700 ${Math.max(12, Math.round(boxH * 0.14))}px "Vazirmatn", sans-serif`;
-    ctx.fillText(clip.name || "B-Roll", cx, cy, boxW * 0.88);
+    ctx.fillText(clip.name || "B-Roll", 0, 0, boxW * 0.88);
   }
   ctx.restore();
 
@@ -1583,10 +1800,15 @@ function drawFacecamOverlay(
   isDemoFacecam: boolean,
   camMode: "pip" | "pip_zoom" | "facecam_full"
 ) {
+  const eye = computeEyeContactAdjustment(config);
   if (camMode === "facecam_full") {
     ctx.save();
-    ctx.translate(config.mirror ? width : 0, 0);
-    if (config.mirror) ctx.scale(-1, 1);
+    if (eye.active) {
+      ctx.filter = `brightness(${eye.brightnessBoost.toFixed(2)}) contrast(${eye.contrastBoost.toFixed(2)})`;
+    }
+    ctx.translate(width / 2 + eye.shiftX * width, height / 2 + eye.shiftY * height);
+    ctx.scale(config.mirror ? -eye.zoomBoost : eye.zoomBoost, eye.zoomBoost);
+    ctx.translate(-width / 2, -height / 2);
     if (isDemoFacecam || !facecamEl || facecamEl.readyState < 2) {
       drawDemoFacecamFrame(ctx, width, height, sourceTime + (config.offsetSeconds || 0));
     } else {
@@ -1600,6 +1822,23 @@ function drawFacecamOverlay(
       );
     }
     ctx.restore();
+    if (eye.active) {
+      ctx.save();
+      const grad = ctx.createRadialGradient(
+        width * (0.5 + eye.shiftX),
+        height * (0.36 + eye.shiftY),
+        width * 0.02,
+        width * (0.5 + eye.shiftX),
+        height * (0.36 + eye.shiftY),
+        width * 0.24
+      );
+      grad.addColorStop(0, `rgba(255,255,255,${eye.eyeLiftAlpha.toFixed(3)})`);
+      grad.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.globalCompositeOperation = "screen";
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
     return;
   }
 
@@ -1661,9 +1900,13 @@ function drawFacecamOverlay(
   ctx.roundRect(x, y, pipW, pipH, radius);
   ctx.clip();
 
-  ctx.translate(x + pipW / 2, y + pipH / 2);
-  ctx.scale(config.mirror ? -innerZoom : innerZoom, innerZoom);
+  ctx.translate(x + pipW / 2 + eye.shiftX * pipW, y + pipH / 2 + eye.shiftY * pipH);
+  const pipZoom = innerZoom * eye.zoomBoost;
+  ctx.scale(config.mirror ? -pipZoom : pipZoom, pipZoom);
   ctx.translate(-pipW / 2, -pipH / 2);
+  if (eye.active) {
+    ctx.filter = `brightness(${eye.brightnessBoost.toFixed(2)}) contrast(${eye.contrastBoost.toFixed(2)})`;
+  }
 
   if (isDemoFacecam || !facecamEl || facecamEl.readyState < 2) {
     drawDemoFacecamFrame(ctx, pipW, pipH, sourceTime + (config.offsetSeconds || 0));
@@ -1678,6 +1921,26 @@ function drawFacecamOverlay(
     );
   }
   ctx.restore();
+  if (eye.active) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(x, y, pipW, pipH, radius);
+    ctx.clip();
+    const grad = ctx.createRadialGradient(
+      x + pipW * (0.5 + eye.shiftX),
+      y + pipH * (0.36 + eye.shiftY),
+      pipW * 0.03,
+      x + pipW * (0.5 + eye.shiftX),
+      y + pipH * (0.36 + eye.shiftY),
+      pipW * 0.34
+    );
+    grad.addColorStop(0, `rgba(255,255,255,${eye.eyeLiftAlpha.toFixed(3)})`);
+    grad.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.globalCompositeOperation = "screen";
+    ctx.fillStyle = grad;
+    ctx.fillRect(x, y, pipW, pipH);
+    ctx.restore();
+  }
 
   if ((config.border && config.shape !== "frameless") || camMode === "pip_zoom") {
     ctx.strokeStyle =
@@ -1800,7 +2063,12 @@ function drawMemeOverlay(
     ctx.roundRect(-baseSize / 2, -baseSize / 2, baseSize, baseSize, radius);
     ctx.clip();
     if (img) {
-      const sRatio = img.naturalWidth / Math.max(1, img.naturalHeight);
+      const cropRect = meme.crop
+        ? computeClipCropRect(img.naturalWidth, img.naturalHeight, meme.crop)
+        : null;
+      const effW = cropRect ? cropRect.sw : img.naturalWidth;
+      const effH = cropRect ? cropRect.sh : img.naturalHeight;
+      const sRatio = effW / Math.max(1, effH);
       let dw = baseSize;
       let dh = baseSize;
       if (sRatio > 1) {
@@ -1808,7 +2076,11 @@ function drawMemeOverlay(
       } else {
         dh = baseSize / sRatio;
       }
-      ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+      if (cropRect) {
+        ctx.drawImage(img, cropRect.sx, cropRect.sy, cropRect.sw, cropRect.sh, -dw / 2, -dh / 2, dw, dh);
+      } else {
+        ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+      }
     } else {
       ctx.fillStyle = "#1E293B";
       ctx.fillRect(-baseSize / 2, -baseSize / 2, baseSize, baseSize);

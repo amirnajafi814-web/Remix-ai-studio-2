@@ -61,6 +61,11 @@ import type {
   VideoSegment,
 } from "../types/editor";
 import { MOTION_PATH_PRESETS } from "../utils/creativeOps";
+import {
+  computeCenteredCropForAspect,
+  CROP_RATIO_PRESETS,
+  type CropRatioId,
+} from "../utils/cropPresets";
 import type { LibraryFavorites } from "../utils/libraryPrefs";
 import { formatCompactClock } from "../utils/time";
 import { CameraTrackPanel } from "./CameraTrackPanel";
@@ -231,6 +236,7 @@ interface LibrarySidebarProps {
   onAddBridgeToTimeline?: (bridge: RetentionBridgePhrase) => void;
   onApplyDropFix?: (drop: RetentionDropPoint) => void;
   captureKeyframes?: () => Promise<Array<{ time: number; dataUrl: string }>>;
+  onAddChromaOverlay?: () => void;
 }
 
 const ROLE_LABELS: Record<PhotoAssetRole, string> = {
@@ -332,6 +338,7 @@ export function LibrarySidebar({
   onPreviewAevfxChange,
   onRunAiDirector,
   aiDirectorLoading = false,
+  onAddChromaOverlay,
   onExtractAudio,
   onAddRecordedDub,
   projectName = "پروژه ریمیکس",
@@ -546,6 +553,57 @@ export function LibrarySidebar({
               <p className="text-[11px] leading-5 text-slate-400">
                 {modeConfig.tagline}
               </p>
+            </div>
+
+            {/* AI Eye Contact Card (Direct quick access from AI tab) */}
+            <div className="p-3 rounded-xl bg-gradient-to-l from-cyan-500/12 via-blue-500/10 to-transparent border border-cyan-400/30 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-xs font-bold text-cyan-200">
+                    تماس چشمی هوشمند (Eye Contact)
+                  </h3>
+                  <p className="text-[10px] text-slate-400 mt-0.5 leading-4">
+                    بهبود محور نگاه و روشنایی چشم‌ها در ویدیوی فیس‌کم برای تعامل بیشتر با مخاطب.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="ai-eye-contact-toggle"
+                  onClick={() =>
+                    onFacecamChange({
+                      enabled: true,
+                      eyeContact: !facecamConfig.eyeContact,
+                      eyeContactStrength: facecamConfig.eyeContactStrength ?? 0.65,
+                    })
+                  }
+                  className={`px-3 py-1.5 rounded-full text-[11px] font-bold cursor-pointer shrink-0 transition-colors ${
+                    facecamConfig.eyeContact
+                      ? "bg-cyan-400 text-[#04101A]"
+                      : "bg-white/[0.08] text-slate-200 hover:bg-white/[0.16]"
+                  }`}
+                >
+                  {facecamConfig.eyeContact ? "فعال ✓" : "روشن کن"}
+                </button>
+              </div>
+              {facecamConfig.eyeContact && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex justify-between text-[10px]">
+                    <span className="text-slate-300">شدت تنظیم نگاه</span>
+                    <span className="font-mono-num text-cyan-300">
+                      {Math.round((facecamConfig.eyeContactStrength ?? 0.65) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    value={facecamConfig.eyeContactStrength ?? 0.65}
+                    onChange={(e) => onFacecamChange({ eyeContactStrength: Number(e.target.value) })}
+                    className="w-full studio-slider"
+                  />
+                </div>
+              )}
             </div>
 
             {/* Simple Long-Form Condensation Card */}
@@ -2556,12 +2614,24 @@ export function LibrarySidebar({
 
             {toolSubTab === "meme" && (
               <div className="space-y-4">
-                {/* Selected Meme Animation & Keyframes */}
+                {onAddChromaOverlay && (
+                  <button
+                    type="button"
+                    data-testid="sidebar-add-chroma-btn"
+                    onClick={onAddChromaOverlay}
+                    className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-emerald-500/18 hover:bg-emerald-500/28 border border-emerald-400/40 text-xs font-bold text-emerald-200 cursor-pointer transition-colors"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    افزودن ویدیو / تصویر پرده سبز (کروماکی)
+                  </button>
+                )}
+
+                {/* Selected Meme Animation, Crop & Keyframes */}
                 {selectedMeme && onUpdateMeme && (
                   <div className="p-2.5 rounded-lg bg-[#0D1016] border border-violet-500/40 space-y-2">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="font-semibold text-violet-300 truncate">
-                        انیمیشن: {selectedMeme.caption || "استیکر/میم انتخاب‌شده"}
+                        تنظیمات و انیمیشن: {selectedMeme.caption || "استیکر/میم انتخاب‌شده"}
                       </span>
                       {onSeekTo && (
                         <button
@@ -2600,6 +2670,30 @@ export function LibrarySidebar({
                           <option key={a.id} value={a.id}>{a.label}</option>
                         ))}
                       </select>
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-[10px] text-slate-400 block">برش و مقیاس کادر تصویر</span>
+                      <div className="flex flex-wrap gap-1">
+                        {CROP_RATIO_PRESETS.map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() =>
+                              onUpdateMeme(selectedMeme.id, {
+                                cropAspect: c.id,
+                                crop: computeCenteredCropForAspect(16, 9, c.id as CropRatioId),
+                              })
+                            }
+                            className={`px-2 py-1 rounded text-[10px] font-mono-num cursor-pointer transition-colors ${
+                              (selectedMeme.cropAspect || "free") === c.id
+                                ? "bg-violet-500 text-white font-bold"
+                                : "bg-[#171B24] text-slate-300 hover:bg-white/[0.1]"
+                            }`}
+                          >
+                            {c.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div className="space-y-1">

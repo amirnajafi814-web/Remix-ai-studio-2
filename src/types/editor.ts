@@ -52,7 +52,15 @@ export type TransitionId =
   | "smooth_warp"
   | "film_burn"
   | "liquid"
-  | "perspective";
+  | "perspective"
+  | "blur_cross"
+  | "zoom_punch"
+  | "rgb_warp"
+  | "flip_page"
+  | "flash_cut"
+  | "slide_up"
+  | "slide_down"
+  | "cinematic_dip";
 
 export type SfxId =
   | "whoosh"
@@ -241,7 +249,15 @@ export type OverlayAnimationId =
   | "rotate_3d"
   | "typewriter"
   | "word_by_word"
-  | "combo_epic";
+  | "combo_epic"
+  | "blur_slide"
+  | "elastic_pop"
+  | "whip_zoom"
+  | "glitch_flash"
+  | "flip_3d"
+  | "vapor_fade"
+  | "drop_bounce"
+  | "cinematic_push";
 
 export type MemeAnimation = OverlayAnimationId;
 
@@ -366,6 +382,11 @@ export interface FacecamConfig {
   shadowStrength?: number; // 0..1
   noiseReduction?: number; // 0..1 DSP voice cleanup
   voiceBoost?: boolean; // emphasize speech frequencies via DSP
+  // AI Eye Contact (intelligent gaze-zone framing & eye-region clarity lift)
+  eyeContact?: boolean;
+  eyeContactStrength?: number; // 0..1
+  eyeContactOffsetX?: number; // -0.2..0.2
+  eyeContactOffsetY?: number; // -0.2..0.2
 }
 
 export type CameraTrackMode = "follow_subject" | "auto_reframe" | "lock_zoom";
@@ -678,6 +699,14 @@ export interface OverlayVideoClip {
   objectUrl?: string; // ephemeral, never persisted
   isDemoPattern?: boolean;
   accentColor?: string;
+  // Green-screen / image overlay / crop / entrance & exit animation support
+  mediaKind?: "video" | "image";
+  chromaKey?: ChromaKeyConfig;
+  crop?: ClipCrop;
+  cropAspect?: string; // "free" | "16:9" | "9:16" | "1:1" | "4:5" | "4:3" | "21:9"
+  animIn?: OverlayAnimationId;
+  animOut?: OverlayAnimationId;
+  animDuration?: number; // 0.12..1.2s
 }
 
 export type AnimatedOverlayKind =
@@ -806,6 +835,8 @@ export interface MemeEvent {
   customImageUrl?: string;
   trackId?: string;
   attachToTrack?: boolean;
+  crop?: ClipCrop;
+  cropAspect?: string; // "free" | "16:9" | "9:16" | "1:1" | "4:5" | "4:3" | "21:9"
 }
 
 export interface TextOverlay {
@@ -1083,7 +1114,15 @@ export interface ExportResultInfo {
 
 export interface StoredMediaRef {
   id: string;
-  kind: "main_video" | "facecam_video" | "audio_clip" | "broll_video" | "proxy_video" | "custom_sfx";
+  kind:
+    | "main_video"
+    | "facecam_video"
+    | "audio_clip"
+    | "broll_video"
+    | "proxy_video"
+    | "custom_sfx"
+    | "vault_image"
+    | "vault_gif";
   name: string;
   mimeType: string;
   sizeBytes: number;
@@ -1097,6 +1136,9 @@ export interface ProjectRecord {
   name: string;
   version: number;
   updatedAt: number;
+  deletedAt?: number | null;
+  estimatedBytes?: number;
+  thumbnailDataUrl?: string | null;
   channelMode: ChannelModeId;
   aspectRatio: AspectRatio;
   targetMinutes: number;

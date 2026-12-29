@@ -156,21 +156,43 @@ import {
   cleanupInterruptedProxies,
   clearAllOpfsProxies,
   deleteMediaFromOpfs,
+  deleteProjectPermanently,
   deleteProxyFromOpfs,
   deleteProjectSnapshot,
   downloadProjectBackup,
+  emptyTrash,
   estimateDeviceStorage,
+  listAllProjects,
   listProjectSnapshots,
   listProxyOpfsFiles,
   loadMediaFromOpfs,
   loadProjectRecord,
   loadProxyFromOpfs,
+  moveProjectToTrash,
   parseProjectBackup,
+  renameProjectRecord,
+  restoreProjectFromTrash,
   saveMediaToOpfs,
   saveProjectRecord,
   saveProjectSnapshot,
   type StorageEstimateInfo,
 } from "./utils/projectStorage";
+import {
+  ACTIVE_PROJECT_KEY,
+  buildFreshProjectRecord,
+  classifyMediaFile,
+  estimateProjectTotalBytes,
+  MULTI_MEDIA_ACCEPT,
+  type VaultMediaItem,
+} from "./utils/projectOps";
+import {
+  deleteVaultItem,
+  fileToDataUrl,
+  incrementVaultUsage,
+  listVaultItems,
+  loadVaultFile,
+  saveMultipleFilesToVault,
+} from "./utils/mediaVault";
 import { generateStreamingVideoProxy } from "./utils/proxyEngine";
 import {
   type LibraryFavorites,
@@ -198,7 +220,7 @@ import {
   splitSegmentsAt,
 } from "./utils/timelineOps";
 
-const PROJECT_ID = "default-remix-project";
+const DEFAULT_PROJECT_ID = "default-remix-project";
 const PERF_PROFILE_KEY = "tadvingar_perf_profile";
 const MAX_OPFS_AUTO_COPY_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB
 
@@ -246,6 +268,20 @@ type DrawerTab = "segments" | SidebarTab;
 type AiSubTab = "ai" | "shorts" | "retention";
 
 export default function App() {
+  const [activeProjectId, setActiveProjectId] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem(ACTIVE_PROJECT_KEY) || DEFAULT_PROJECT_ID;
+    } catch {
+      return DEFAULT_PROJECT_ID;
+    }
+  });
+  const activeProjectIdRef = useRef(activeProjectId);
+  activeProjectIdRef.current = activeProjectId;
+  const [projectsList, setProjectsList] = useState<ProjectRecord[]>([]);
+  const [vaultItems, setVaultItems] = useState<VaultMediaItem[]>([]);
+  const [importingVault, setImportingVault] = useState(false);
+  const multiMediaInputRef = useRef<HTMLInputElement>(null);
+
   const [channelMode, setChannelMode] = useState<ChannelModeId>("football");
   const [projectName, setProjectName] = useState("نجات منچستر — ویدیوی نمونه");
   const [isDemoMode, setIsDemoMode] = useState(true);
@@ -299,15 +335,15 @@ export default function App() {
     return () => document.removeEventListener("fullscreenchange", onFs);
   }, []);
 
-  // Part 1: Optional Google Auth, Cloud Projects & Welcome screen
+  // Part 1: Optional Google Auth, Cloud Projects & CapCut-style Home Hub
   const authState = useAuth();
   const [showWelcome, setShowWelcome] = useState<boolean>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.get("autostart") === "1") return false;
-      return window.localStorage.getItem("remix_welcome_seen") !== "1";
+      return true;
     } catch {
-      return false;
+      return true;
     }
   });
   const [accountModalOpen, setAccountModalOpen] = useState(false);
@@ -468,6 +504,8 @@ export default function App() {
   const customSfxBlobCacheRef = useRef<Map<string, Blob>>(new Map());
   const brollBlobCacheRef = useRef<Map<string, Blob>>(new Map());
   const brollInputRef = useRef<HTMLInputElement>(null);
+  const chromaOverlayInputRef = useRef<HTMLInputElement>(null);
+  const seekToRef = useRef<(t: number) => void>(() => {});
   const proxyAbortRef = useRef<AbortController | null>(null);
   const proxySettingsRef = useRef<ProxySettings>(proxySettings);
   const proxyRecordsRef = useRef<ProxyMediaRecord[]>(proxyRecords);
@@ -522,14 +560,211 @@ export default function App() {
     });
   }, []);
 
-  // Hydrate full project state from IndexedDB & relink local media from OPFS
+  const refreshHomeData = useCallback(async () => {
+    const [allProj, vault, storage, proxyFiles] = await Promise.all([
+      listAllProjects().catch(() => []),
+      listVaultItems().catch(() => []),
+      estimateDeviceStorage().catch(() => null),
+      listProxyOpfsFiles().catch(() => []),
+    ]);
+    setProjectsList(allProj);
+    setVaultItems(vault);
+    if (storage) setStorageInfo(storage);
+    setProxyDiskBytes(proxyFiles.reduce((acc, f) => acc + (f.partial ? 0 : f.sizeBytes), 0));
+  }, []);
+
+  const releaseActiveMediaMemory = useCallback(() => {
+    setIsPlaying(false);
+    if (videoRef.current) {
+      try {
+        videoRef.current.pause();
+        videoRef.current.removeAttribute("src");
+        videoRef.current.load();
+      } catch {
+        // ignore
+      }
+    }
+    if (facecamVideoRef.current) {
+      try {
+        facecamVideoRef.current.pause();
+        facecamVideoRef.current.removeAttribute("src");
+        facecamVideoRef.current.load();
+      } catch {
+        // ignore
+      }
+    }
+    setVideoObjectUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setFacecamObjectUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setMainProxyUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setVideoFile(null);
+    setFacecamFile(null);
+    for (const clip of stateRef.current.audioClips || []) {
+      if (clip.objectUrl?.startsWith("blob:")) {
+        try { URL.revokeObjectURL(clip.objectUrl); } catch { /* ignore */ }
+      }
+    }
+    for (const clip of stateRef.current.videoOverlayClips || []) {
+      if (clip.objectUrl?.startsWith("blob:")) {
+        try { URL.revokeObjectURL(clip.objectUrl); } catch { /* ignore */ }
+      }
+    }
+    audioBlobCacheRef.current.clear();
+    brollBlobCacheRef.current.clear();
+  }, []);
+
+  const hydrateProjectById = useCallback(async (targetId: string) => {
+    const [record, snaps, storage] = await Promise.all([
+      loadProjectRecord(targetId).catch(() => null),
+      listProjectSnapshots(targetId).catch(() => []),
+      estimateDeviceStorage().catch(() => null),
+    ]);
+    if (storage) setStorageInfo(storage);
+    setSnapshots(snaps);
+
+    if (record && record.editorState?.segments?.length) {
+      setActiveProjectId(targetId);
+      activeProjectIdRef.current = targetId;
+      try {
+        window.localStorage.setItem(ACTIVE_PROJECT_KEY, targetId);
+      } catch {
+        // ignore
+      }
+      setProjectName(record.name || "پروژه تدوینگر");
+      setChannelMode(record.channelMode);
+      channelModeRef.current = record.channelMode;
+      setAspectRatio(record.aspectRatio || "16:9");
+      setTargetMinutes(record.targetMinutes || 15);
+      setDuration(record.duration || DEMO_DURATION);
+      setFacecamConfig((prev) => ({ ...prev, ...(record.facecamConfig || {}) }));
+      setFacecamName(record.facecamName || null);
+      setAiHistory(Array.isArray(record.aiHistory) ? record.aiHistory : []);
+      setPhotoAssets(Array.isArray(record.photoAssets) ? record.photoAssets : []);
+      setMediaRefs(record.mediaRefs || {});
+      setLastSavedAt(record.updatedAt || Date.now());
+
+      const relinkedAudioClips: AudioClip[] = [];
+      for (const clip of record.editorState.audioClips || []) {
+        const ref = record.mediaRefs?.audioClips?.find(
+          (m) => m.id === clip.mediaRefId || m.opfsKey === clip.mediaRefId
+        );
+        let objectUrl: string | undefined;
+        if (ref?.opfsKey) {
+          const f = await loadMediaFromOpfs(ref.opfsKey);
+          if (f) {
+            audioBlobCacheRef.current.set(clip.id, f);
+            objectUrl = URL.createObjectURL(f);
+          }
+        }
+        relinkedAudioClips.push({ ...clip, objectUrl });
+      }
+
+      void cleanupInterruptedProxies().catch(() => {});
+      const proxyFiles = await listProxyOpfsFiles().catch(() => []);
+      setProxyDiskBytes(proxyFiles.reduce((acc, f) => acc + (f.partial ? 0 : f.sizeBytes), 0));
+      if (record.proxySettings) {
+        setProxySettings({ ...DEFAULT_PROXY_SETTINGS, ...record.proxySettings });
+      }
+      if (Array.isArray(record.proxyRecords)) {
+        const sanitizedRecs: ProxyMediaRecord[] = record.proxyRecords.map((r) =>
+          r.status === "generating"
+            ? {
+                ...r,
+                status: "interrupted",
+                message: "ساخت قبلی پروکسی نیمه‌کاره ماند و فایل ناقص پاک‌سازی شد.",
+              }
+            : r
+        );
+        setProxyRecords(sanitizedRecs);
+        const mainReady = sanitizedRecs.find(
+          (r) => r.sourceKind === "main_video" && r.status === "ready" && r.proxyOpfsKey
+        );
+        if (mainReady?.proxyOpfsKey) {
+          const pFile = await loadProxyFromOpfs(mainReady.proxyOpfsKey);
+          if (pFile) {
+            skipNextMetadataResetRef.current = true;
+            setMainProxyUrl(URL.createObjectURL(pFile));
+          }
+        }
+      }
+
+      const relinkedBroll: OverlayVideoClip[] = [];
+      for (const clip of record.editorState.videoOverlayClips || []) {
+        let objectUrl: string | undefined;
+        if (clip.mediaRefId) {
+          const ref = record.mediaRefs?.brollVideos?.find(
+            (m) => m.id === clip.mediaRefId || m.opfsKey === clip.mediaRefId
+          );
+          if (ref?.opfsKey) {
+            const f = await loadMediaFromOpfs(ref.opfsKey);
+            if (f) {
+              brollBlobCacheRef.current.set(clip.id, f);
+              objectUrl = URL.createObjectURL(f);
+            }
+          }
+        }
+        relinkedBroll.push({ ...clip, objectUrl });
+      }
+
+      setState({
+        ...record.editorState,
+        tracks: ensureTracks(record.editorState.tracks),
+        audioClips: relinkedAudioClips,
+        videoOverlayClips: relinkedBroll,
+      });
+      setHistoryPast([]);
+      setHistoryFuture([]);
+      setSelection({ type: "segment", id: record.editorState.segments[0].id });
+
+      if (!record.isDemoMode && record.mediaRefs?.mainVideo?.opfsKey) {
+        const mainFile = await loadMediaFromOpfs(record.mediaRefs.mainVideo.opfsKey);
+        if (mainFile) {
+          skipNextMetadataResetRef.current = true;
+          setVideoFile(mainFile);
+          setVideoObjectUrl(URL.createObjectURL(mainFile));
+          setIsDemoMode(false);
+        } else {
+          setIsDemoMode(true);
+        }
+      } else {
+        setIsDemoMode(record.isDemoMode ?? true);
+      }
+
+      if (!record.isDemoFacecam && record.mediaRefs?.facecamVideo?.opfsKey) {
+        const fcFile = await loadMediaFromOpfs(record.mediaRefs.facecamVideo.opfsKey);
+        if (fcFile) {
+          setFacecamFile(fcFile);
+          setFacecamObjectUrl(URL.createObjectURL(fcFile));
+          setIsDemoFacecam(false);
+        } else {
+          setIsDemoFacecam(true);
+        }
+      } else {
+        setIsDemoFacecam(record.isDemoFacecam ?? true);
+      }
+      seekToRef.current(0);
+      return true;
+    }
+    return false;
+  }, []);
+
+  // Hydrate full project state, project list & shared Media Vault from IndexedDB & OPFS
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
+        await refreshHomeData();
         const [record, snaps, storage] = await Promise.all([
-          loadProjectRecord(PROJECT_ID).catch(() => null),
-          listProjectSnapshots(PROJECT_ID).catch(() => []),
+          loadProjectRecord(activeProjectIdRef.current).catch(() => null),
+          listProjectSnapshots(activeProjectIdRef.current).catch(() => []),
           estimateDeviceStorage().catch(() => null),
         ]);
         if (cancelled) return;
@@ -675,12 +910,32 @@ export default function App() {
     };
   }, []);
 
+  const captureCanvasThumbnail = useCallback((): string | null => {
+    try {
+      const c = canvasRef.current;
+      if (!c || c.width === 0 || c.height === 0) return null;
+      const tmp = document.createElement("canvas");
+      const maxW = 280;
+      const scale = Math.min(1, maxW / c.width);
+      tmp.width = Math.max(1, Math.round(c.width * scale));
+      tmp.height = Math.max(1, Math.round(c.height * scale));
+      const ctx = tmp.getContext("2d");
+      if (!ctx) return null;
+      ctx.drawImage(c, 0, 0, tmp.width, tmp.height);
+      return tmp.toDataURL("image/jpeg", 0.65);
+    } catch {
+      return null;
+    }
+  }, []);
+
   const buildCurrentProjectRecord = useCallback((): ProjectRecord => {
-    return {
-      id: PROJECT_ID,
+    const rec: ProjectRecord = {
+      id: activeProjectIdRef.current,
       name: projectName,
       version: 1,
       updatedAt: Date.now(),
+      deletedAt: null,
+      thumbnailDataUrl: captureCanvasThumbnail(),
       channelMode,
       aspectRatio,
       targetMinutes,
@@ -696,9 +951,12 @@ export default function App() {
       proxySettings: proxySettingsRef.current,
       proxyRecords: proxyRecordsRef.current,
     };
+    rec.estimatedBytes = estimateProjectTotalBytes(rec);
+    return rec;
   }, [
     aiHistory,
     aspectRatio,
+    captureCanvasThumbnail,
     channelMode,
     duration,
     facecamConfig,
@@ -709,6 +967,7 @@ export default function App() {
     projectName,
     targetMinutes,
   ]);
+
 
   // Only persist proxy metadata when status/key changes (not every progress tick)
   const settledProxyKey = useMemo(
@@ -936,6 +1195,7 @@ export default function App() {
     },
     [syncFacecamTime]
   );
+  seekToRef.current = seekTo;
 
   const togglePlay = useCallback(() => {
     sfxEngine.ensureContext();
@@ -1441,7 +1701,7 @@ export default function App() {
     async (label: string, reason: ProjectSnapshot["reason"]) => {
       const snap: ProjectSnapshot = {
         id: `snap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        projectId: PROJECT_ID,
+        projectId: activeProjectIdRef.current,
         label,
         reason,
         createdAt: Date.now(),
@@ -1455,7 +1715,7 @@ export default function App() {
       };
       try {
         await saveProjectSnapshot(snap);
-        const list = await listProjectSnapshots(PROJECT_ID);
+        const list = await listProjectSnapshots(activeProjectIdRef.current);
         setSnapshots(list);
       } catch {
         // Non-fatal
@@ -1471,10 +1731,380 @@ export default function App() {
         setLastSavedAt(rec.updatedAt);
         setSavedNotice(true);
         window.setTimeout(() => setSavedNotice(false), 1800);
-        void estimateDeviceStorage().then(setStorageInfo).catch(() => {});
+        void refreshHomeData();
       })
       .catch(() => {});
   };
+
+  const handleExitProject = useCallback(async () => {
+    try {
+      const rec = buildCurrentProjectRecord();
+      await saveProjectRecord(rec);
+    } catch {
+      // ignore save error on exit
+    }
+    releaseActiveMediaMemory();
+    await refreshHomeData();
+    setShowWelcome(true);
+    showToast("پروژه فعلی ذخیره و کامل بسته شد.");
+  }, [buildCurrentProjectRecord, refreshHomeData, releaseActiveMediaMemory, showToast]);
+
+  const handleCreateProject = useCallback(
+    async (opts: { name: string; aspectRatio: AspectRatio; isDemoMode?: boolean }) => {
+      if (!showWelcome) {
+        try {
+          await saveProjectRecord(buildCurrentProjectRecord());
+        } catch {
+          // ignore
+        }
+      }
+      releaseActiveMediaMemory();
+      const fresh = buildFreshProjectRecord({
+        name: opts.name,
+        channelMode: channelModeRef.current,
+        aspectRatio: opts.aspectRatio,
+        isDemoMode: opts.isDemoMode ?? false,
+      });
+      await saveProjectRecord(fresh);
+      setActiveProjectId(fresh.id);
+      activeProjectIdRef.current = fresh.id;
+      try {
+        window.localStorage.setItem(ACTIVE_PROJECT_KEY, fresh.id);
+      } catch {
+        // ignore
+      }
+      setProjectName(fresh.name);
+      setAspectRatio(fresh.aspectRatio);
+      setDuration(fresh.duration);
+      setIsDemoMode(fresh.isDemoMode);
+      setMediaRefs({});
+      setState({
+        ...fresh.editorState,
+        tracks: ensureTracks(fresh.editorState.tracks),
+      });
+      setHistoryPast([]);
+      setHistoryFuture([]);
+      if (fresh.editorState.segments[0]) {
+        setSelection({ type: "segment", id: fresh.editorState.segments[0].id });
+      }
+      setShowWelcome(false);
+      seekTo(0);
+      await refreshHomeData();
+      showToast(`پروژه «${fresh.name}» ساخته شد.`);
+    },
+    [buildCurrentProjectRecord, refreshHomeData, releaseActiveMediaMemory, seekTo, showToast, showWelcome]
+  );
+
+  const handleOpenProject = useCallback(
+    async (projectId: string) => {
+      releaseActiveMediaMemory();
+      const ok = await hydrateProjectById(projectId);
+      if (ok) {
+        setShowWelcome(false);
+        await refreshHomeData();
+      } else {
+        showToast("پروژه انتخابی پیدا نشد.");
+      }
+    },
+    [hydrateProjectById, refreshHomeData, releaseActiveMediaMemory, showToast]
+  );
+
+  const handleRenameProject = useCallback(
+    async (projectId: string, newName: string) => {
+      await renameProjectRecord(projectId, newName);
+      if (projectId === activeProjectIdRef.current) setProjectName(newName.trim());
+      await refreshHomeData();
+    },
+    [refreshHomeData]
+  );
+
+  const handleMoveProjectToTrash = useCallback(
+    async (projectId: string) => {
+      await moveProjectToTrash(projectId);
+      if (projectId === activeProjectIdRef.current && !showWelcome) {
+        releaseActiveMediaMemory();
+        setShowWelcome(true);
+      }
+      await refreshHomeData();
+      showToast("پروژه به سطل زباله منتقل شد — هر وقت خواستی برگردان.");
+    },
+    [refreshHomeData, releaseActiveMediaMemory, showToast, showWelcome]
+  );
+
+  const handleRestoreProject = useCallback(
+    async (projectId: string) => {
+      await restoreProjectFromTrash(projectId);
+      await refreshHomeData();
+      showToast("پروژه با موفقیت از سطل زباله بازگردانی شد.");
+    },
+    [refreshHomeData, showToast]
+  );
+
+  const handleDeleteProjectPermanently = useCallback(
+    async (projectId: string) => {
+      await deleteProjectPermanently(projectId);
+      await refreshHomeData();
+      showToast("پروژه برای همیشه حذف شد.");
+    },
+    [refreshHomeData, showToast]
+  );
+
+  const handleEmptyTrash = useCallback(async () => {
+    const count = await emptyTrash();
+    await refreshHomeData();
+    if (count > 0) showToast(`${count} پروژه از سطل زباله پاک‌سازی شد.`);
+  }, [refreshHomeData, showToast]);
+
+  const handleUploadFilesToVault = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return;
+      setImportingVault(true);
+      try {
+        const saved = await saveMultipleFilesToVault(files);
+        await refreshHomeData();
+        showToast(
+          saved.length > 0
+            ? `${saved.length} فایل در خزانه بک‌آپ ذخیره شد و در پروژه‌های بعدی هم در دسترس است.`
+            : "هیچ فایل رسانه‌ای معتبری شناسایی نشد."
+        );
+      } finally {
+        setImportingVault(false);
+      }
+    },
+    [refreshHomeData, showToast]
+  );
+
+  const handleDeleteVaultItem = useCallback(
+    async (id: string) => {
+      await deleteVaultItem(id);
+      await refreshHomeData();
+      showToast("فایل از خزانه رسانه‌ها حذف شد.");
+    },
+    [refreshHomeData, showToast]
+  );
+
+  const handleImportMultipleFiles = useCallback(
+    async (files: File[], targetRatio?: AspectRatio) => {
+      if (files.length === 0) return;
+      setImportingVault(true);
+      try {
+        const savedItems = await saveMultipleFilesToVault(files);
+        let placedMain = !isDemoMode && Boolean(videoObjectUrl);
+        let cursorTime = Number(Math.max(0, currentTimeRef.current).toFixed(2));
+        let addedBroll = 0;
+        let addedAudio = 0;
+        let addedVisual = 0;
+
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i];
+          const kind = classifyMediaFile(file);
+          const vaultMeta = savedItems[i];
+          if (!kind) continue;
+
+          if (kind === "video") {
+            if (!placedMain) {
+              placedMain = true;
+              const url = URL.createObjectURL(file);
+              skipNextMetadataResetRef.current = false;
+              setVideoFile(file);
+              setVideoObjectUrl(url);
+              setIsDemoMode(false);
+              setIsPlaying(false);
+              setProjectName(file.name.replace(/\.[^/.]+$/, ""));
+              if (targetRatio) setAspectRatio(targetRatio);
+              videoAudioConnectedRef.current = false;
+              if (vaultMeta?.opfsKey) {
+                setMediaRefs((prev) => ({
+                  ...prev,
+                  mainVideo: {
+                    id: vaultMeta.id,
+                    kind: "main_video",
+                    name: file.name,
+                    mimeType: file.type || "video/mp4",
+                    sizeBytes: file.size,
+                    durationSec: vaultMeta.durationSec,
+                    opfsKey: vaultMeta.opfsKey!,
+                    createdAt: Date.now(),
+                  },
+                }));
+              }
+            } else {
+              const id = createSegmentId("broll");
+              const url = URL.createObjectURL(file);
+              const dur = vaultMeta?.durationSec || 5;
+              brollBlobCacheRef.current.set(id, file);
+              if (vaultMeta?.opfsKey) {
+                setMediaRefs((prev) => ({
+                  ...prev,
+                  brollVideos: [
+                    ...(prev.brollVideos || []),
+                    {
+                      id: vaultMeta.id,
+                      kind: "broll_video",
+                      name: file.name,
+                      mimeType: file.type || "video/mp4",
+                      sizeBytes: file.size,
+                      durationSec: dur,
+                      opfsKey: vaultMeta.opfsKey!,
+                      createdAt: Date.now(),
+                    },
+                  ],
+                }));
+              }
+              const start = cursorTime;
+              const end = Number(Math.min(Math.max(duration, start + 5), start + Math.min(6, dur)).toFixed(2));
+              cursorTime = Number((start + 1.5).toFixed(2));
+              const clip: OverlayVideoClip = {
+                id,
+                trackId: DEFAULT_TRACK_IDS.broll,
+                name: file.name.replace(/\.[^/.]+$/, "").slice(0, 32),
+                start,
+                end,
+                trimStart: 0,
+                sourceDuration: dur,
+                x: 0.5,
+                y: 0.5,
+                width: 0.42,
+                opacity: 1,
+                volume: 0.85,
+                mediaRefId: vaultMeta?.id,
+                objectUrl: url,
+              };
+              commitState((prev) => ({
+                ...prev,
+                tracks: ensureTracks(prev.tracks).map((t) =>
+                  t.id === DEFAULT_TRACK_IDS.broll ? { ...t, visible: true } : t
+                ),
+                videoOverlayClips: [...(prev.videoOverlayClips || []), clip],
+              }));
+              addedBroll++;
+            }
+          } else if (kind === "audio") {
+            const clipId = createSegmentId("aud");
+            const url = URL.createObjectURL(file);
+            const dur = vaultMeta?.durationSec || 10;
+            audioBlobCacheRef.current.set(clipId, file);
+            if (vaultMeta?.opfsKey) {
+              setMediaRefs((prev) => ({
+                ...prev,
+                audioClips: [
+                  ...(prev.audioClips || []),
+                  {
+                    id: vaultMeta.id,
+                    kind: "audio_clip",
+                    name: file.name,
+                    mimeType: file.type || "audio/mpeg",
+                    sizeBytes: file.size,
+                    durationSec: dur,
+                    opfsKey: vaultMeta.opfsKey!,
+                    createdAt: Date.now(),
+                  },
+                ],
+              }));
+            }
+            const clip: AudioClip = {
+              id: clipId,
+              name: file.name.replace(/\.[^/.]+$/, "").slice(0, 40),
+              start: cursorTime,
+              duration: Number(dur.toFixed(2)),
+              trimStart: 0,
+              volume: 0.85,
+              mediaRefId: vaultMeta?.id,
+              objectUrl: url,
+            };
+            cursorTime = Number((cursorTime + 0.8).toFixed(2));
+            commitState((prev) => ({
+              ...prev,
+              tracks: ensureTracks(prev.tracks).map((t) =>
+                t.id === DEFAULT_TRACK_IDS.audioMusic ? { ...t, visible: true } : t
+              ),
+              audioClips: [...(prev.audioClips || []), clip],
+            }));
+            addedAudio++;
+          } else if (kind === "image" || kind === "gif") {
+            const dataUrl =
+              file.size <= 6 * 1024 * 1024
+                ? await fileToDataUrl(file)
+                : URL.createObjectURL(file);
+            const start = cursorTime;
+            const end = Number(Math.max(start + 2.8, Math.min(Math.max(duration, start + 3), start + 3)).toFixed(2));
+            cursorTime = Number((cursorTime + 1).toFixed(2));
+            const ev: MemeEvent = {
+              id: createSegmentId("vimg"),
+              start,
+              end,
+              memeId: "custom",
+              caption: file.name.replace(/\.[^/.]+$/, "").slice(0, 24),
+              x: 0.5,
+              y: 0.45,
+              scale: 0.85,
+              animation: "pop",
+              customImageUrl: dataUrl,
+            };
+            commitState((prev) => ({
+              ...prev,
+              tracks: ensureTracks(prev.tracks).map((t) =>
+                t.id === DEFAULT_TRACK_IDS.image ? { ...t, visible: true } : t
+              ),
+              memeEvents: [...prev.memeEvents, ev],
+            }));
+            addedVisual++;
+          }
+        }
+
+        await refreshHomeData();
+        const parts: string[] = [];
+        if (savedItems.length > 0) parts.push(`${savedItems.length} فایل در خزانه ذخیره شد`);
+        if (addedBroll > 0) parts.push(`${addedBroll} ویدیو`);
+        if (addedVisual > 0) parts.push(`${addedVisual} عکس/گیف`);
+        if (addedAudio > 0) parts.push(`${addedAudio} صدا`);
+        showToast(parts.join(" · ") || "فایل معتبری پیدا نشد.");
+      } finally {
+        setImportingVault(false);
+      }
+    },
+    [commitState, duration, isDemoMode, refreshHomeData, showToast, videoObjectUrl]
+  );
+
+  const handleCreateProjectWithFiles = useCallback(
+    async (files: File[], targetRatio: AspectRatio = "16:9") => {
+      const firstBase = files[0]?.name.replace(/\.[^/.]+$/, "") || "پروژه جدید";
+      await handleCreateProject({
+        name: firstBase.slice(0, 32),
+        aspectRatio: targetRatio,
+        isDemoMode: false,
+      });
+      await handleImportMultipleFiles(files, targetRatio);
+    },
+    [handleCreateProject, handleImportMultipleFiles]
+  );
+
+  const handleAddVaultItemToActiveProject = useCallback(
+    async (item: VaultMediaItem) => {
+      const f = await loadVaultFile(item);
+      if (!f) {
+        showToast("فایل از حافظه دستگاه پیدا نشد.");
+        return;
+      }
+      await incrementVaultUsage(item.id).catch(() => {});
+      await handleImportMultipleFiles([f]);
+      setShowWelcome(false);
+    },
+    [handleImportMultipleFiles, showToast]
+  );
+
+  const handleUseVaultItemInNewProject = useCallback(
+    async (item: VaultMediaItem) => {
+      const f = await loadVaultFile(item);
+      if (!f) {
+        showToast("فایل از حافظه دستگاه پیدا نشد.");
+        return;
+      }
+      await incrementVaultUsage(item.id).catch(() => {});
+      await handleCreateProjectWithFiles([f], "16:9");
+    },
+    [handleCreateProjectWithFiles, showToast]
+  );
 
   const handleRestoreSnapshot = (snap: ProjectSnapshot) => {
     setChannelMode(snap.channelMode);
@@ -1491,7 +2121,7 @@ export default function App() {
 
   const handleDeleteSnapshot = (id: string) => {
     void deleteProjectSnapshot(id)
-      .then(() => listProjectSnapshots(PROJECT_ID))
+      .then(() => listProjectSnapshots(activeProjectIdRef.current))
       .then(setSnapshots)
       .catch(() => {});
   };
@@ -2883,6 +3513,198 @@ export default function App() {
     setSelection({ type: "broll", id });
   };
 
+  const handleChromaOverlayFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    const isImage = file.type.startsWith("image/");
+    const id = createSegmentId("broll");
+    const url = URL.createObjectURL(file);
+    let dur = 5;
+    if (!isImage) {
+      brollBlobCacheRef.current.set(id, file);
+      try {
+        dur = await new Promise<number>((resolve) => {
+          const v = document.createElement("video");
+          v.preload = "metadata";
+          v.src = url;
+          const timer = window.setTimeout(() => resolve(5), 4000);
+          v.onloadedmetadata = () => {
+            window.clearTimeout(timer);
+            resolve(Math.max(0.5, Number(v.duration) || 5));
+          };
+          v.onerror = () => {
+            window.clearTimeout(timer);
+            resolve(5);
+          };
+        });
+      } catch {
+        dur = 5;
+      }
+    }
+
+    // Back up to shared Media Vault so green-screen assets stay reusable across projects
+    void handleUploadFilesToVault([file]);
+
+    const savedRef =
+      !isImage && file.size <= MAX_OPFS_AUTO_COPY_BYTES
+        ? await saveMediaToOpfs(file, {
+            id,
+            kind: "broll_video",
+            name: file.name,
+            mimeType: file.type || "video/mp4",
+            sizeBytes: file.size,
+            durationSec: dur,
+          }).catch(() => null)
+        : null;
+
+    if (savedRef) {
+      setMediaRefs((prev) => ({
+        ...prev,
+        brollVideos: [...(prev.brollVideos || []), savedRef],
+      }));
+    }
+
+    const start = Number(Math.max(0, Math.min(duration - 0.8, currentTime)).toFixed(2));
+    const end = Number(Math.min(duration, start + Math.min(isImage ? 4.5 : 8, dur)).toFixed(2));
+    const clip: OverlayVideoClip = {
+      id,
+      trackId: DEFAULT_TRACK_IDS.broll,
+      name: `پرده سبز · ${file.name.replace(/\.[^/.]+$/, "").slice(0, 24)}`,
+      start,
+      end,
+      trimStart: 0,
+      sourceDuration: dur,
+      x: 0.5,
+      y: 0.52,
+      width: 0.44,
+      opacity: 1,
+      volume: isImage ? 0 : 0.75,
+      mediaRefId: savedRef?.id,
+      objectUrl: url,
+      isDemoPattern: false,
+      accentColor: "#10B981",
+      mediaKind: isImage ? "image" : "video",
+      chromaKey: {
+        enabled: true,
+        colorHex: "#00ff00",
+        similarity: 0.3,
+        smoothness: 0.12,
+        spillSuppress: true,
+      },
+      animIn: "elastic_pop",
+      animOut: "vapor_fade",
+      animDuration: 0.35,
+    };
+
+    commitState((prev) => ({
+      ...prev,
+      tracks: ensureTracks(prev.tracks).map((t) =>
+        t.id === DEFAULT_TRACK_IDS.broll ? { ...t, visible: true } : t
+      ),
+      videoOverlayClips: [...(prev.videoOverlayClips || []), clip],
+    }));
+    setSelection({ type: "broll", id });
+    showToast(`«${file.name}» با حذف خودکار پرده سبز به تایم‌لاین اضافه شد.`);
+  };
+
+  const handleChromaOverlayFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    const isImage = file.type.startsWith("image/");
+    const id = createSegmentId("broll");
+    const url = URL.createObjectURL(file);
+    let dur = 5;
+    if (!isImage) {
+      brollBlobCacheRef.current.set(id, file);
+      try {
+        dur = await new Promise<number>((resolve) => {
+          const v = document.createElement("video");
+          v.preload = "metadata";
+          v.src = url;
+          const timer = window.setTimeout(() => resolve(5), 4000);
+          v.onloadedmetadata = () => {
+            window.clearTimeout(timer);
+            resolve(Math.max(0.5, Number(v.duration) || 5));
+          };
+          v.onerror = () => {
+            window.clearTimeout(timer);
+            resolve(5);
+          };
+        });
+      } catch {
+        dur = 5;
+      }
+    }
+
+    // Back up to shared Media Vault so green-screen assets stay reusable across projects
+    void handleUploadFilesToVault([file]);
+
+    const savedRef =
+      !isImage && file.size <= MAX_OPFS_AUTO_COPY_BYTES
+        ? await saveMediaToOpfs(file, {
+            id,
+            kind: "broll_video",
+            name: file.name,
+            mimeType: file.type || "video/mp4",
+            sizeBytes: file.size,
+            durationSec: dur,
+          }).catch(() => null)
+        : null;
+
+    if (savedRef) {
+      setMediaRefs((prev) => ({
+        ...prev,
+        brollVideos: [...(prev.brollVideos || []), savedRef],
+      }));
+    }
+
+    const start = Number(Math.max(0, Math.min(duration - 0.8, currentTime)).toFixed(2));
+    const end = Number(Math.min(duration, start + Math.min(isImage ? 4.5 : 8, dur)).toFixed(2));
+    const clip: OverlayVideoClip = {
+      id,
+      trackId: DEFAULT_TRACK_IDS.broll,
+      name: `پرده سبز · ${file.name.replace(/\.[^/.]+$/, "").slice(0, 24)}`,
+      start,
+      end,
+      trimStart: 0,
+      sourceDuration: dur,
+      x: 0.5,
+      y: 0.52,
+      width: 0.44,
+      opacity: 1,
+      volume: isImage ? 0 : 0.75,
+      mediaRefId: savedRef?.id,
+      objectUrl: url,
+      isDemoPattern: false,
+      accentColor: "#10B981",
+      mediaKind: isImage ? "image" : "video",
+      chromaKey: {
+        enabled: true,
+        colorHex: "#00ff00",
+        similarity: 0.3,
+        smoothness: 0.12,
+        spillSuppress: true,
+      },
+      animIn: "elastic_pop",
+      animOut: "vapor_fade",
+      animDuration: 0.35,
+    };
+
+    commitState((prev) => ({
+      ...prev,
+      tracks: ensureTracks(prev.tracks).map((t) =>
+        t.id === DEFAULT_TRACK_IDS.broll ? { ...t, visible: true } : t
+      ),
+      videoOverlayClips: [...(prev.videoOverlayClips || []), clip],
+    }));
+    setSelection({ type: "broll", id });
+    showToast(`«${file.name}» با حذف خودکار پرده سبز به تایم‌لاین اضافه شد.`);
+  };
+
   const handleAddAnimatedOverlay = (kind: AnimatedOverlayKind) => {
     const start = Number(Math.max(0, Math.min(duration - 0.8, currentTime)).toFixed(2));
     const end = Number(Math.min(duration, start + 3).toFixed(2));
@@ -3602,6 +4424,8 @@ export default function App() {
     onPreviewAevfxChange: handlePreviewAevfxChange,
     onRunAiDirector: (promptText: string) => void handleRunAiDirector(promptText),
     aiDirectorLoading,
+    onAddChromaOverlay: () => chromaOverlayInputRef.current?.click(),
+    onAddChromaOverlay: () => chromaOverlayInputRef.current?.click(),
     onExtractAudio: (source: "facecam" | "main") => {
       if (source === "main") {
         void handleExtractAudioFromVideo();
@@ -3844,7 +4668,7 @@ export default function App() {
     setCloudError(null);
     try {
       await saveCloudProject(authState.user.uid, {
-        projectId: PROJECT_ID,
+        projectId: activeProjectIdRef.current,
         name: projectName,
         channelMode,
         aspectRatio,
@@ -4002,6 +4826,7 @@ export default function App() {
     onMoveClip: handleMoveClip,
     onAddAudioTrackFile: () => audioInputRef.current?.click(),
     onAddBrollClip: handleAddBrollDemoOrUpload,
+    onAddChromaOverlay: () => chromaOverlayInputRef.current?.click(),
     onAddAnimatedOverlay: handleAddAnimatedOverlay,
     onAddFxClip: handleAddFxClip,
     onAddTransitionClip: handleAddTransitionClip,
@@ -4150,11 +4975,40 @@ export default function App() {
         onChange={(e) => void handleBrollFileChange(e)}
       />
       <input
+        ref={chromaOverlayInputRef}
+        type="file"
+        accept="video/*,image/*,image/gif"
+        data-testid="chroma-overlay-input"
+        className="hidden"
+        onChange={(e) => void handleChromaOverlayFileChange(e)}
+      />
+      <input
+        ref={chromaOverlayInputRef}
+        type="file"
+        accept="video/*,image/*,image/gif"
+        data-testid="chroma-overlay-input"
+        className="hidden"
+        onChange={(e) => void handleChromaOverlayFileChange(e)}
+      />
+      <input
         ref={photoAssetInputRef}
         type="file"
         accept="image/jpeg,image/png,image/webp"
         className="hidden"
         onChange={handlePhotoAssetFileChange}
+      />
+      <input
+        ref={multiMediaInputRef}
+        type="file"
+        multiple
+        accept={MULTI_MEDIA_ACCEPT}
+        data-testid="studio-multi-media-input"
+        className="hidden"
+        onChange={(e) => {
+          const list = e.target.files ? Array.from(e.target.files) : [];
+          e.target.value = "";
+          if (list.length > 0) void handleImportMultipleFiles(list);
+        }}
       />
       {(proxySettings.enabled && mainProxyUrl ? mainProxyUrl : videoObjectUrl) && (
         <video
@@ -4182,12 +5036,14 @@ export default function App() {
         aspectRatio={aspectRatio}
         onChangeAspectRatio={setAspectRatio}
         onUploadClick={() => fileInputRef.current?.click()}
+        onMultiUploadClick={() => multiMediaInputRef.current?.click()}
         onClearVideo={handleClearMainVideo}
         onUseDemo={handleUseDemo}
         onSaveProject={handleSaveProject}
+        onExitProject={() => void handleExitProject()}
         onOpenProjectManager={() => {
           void estimateDeviceStorage().then(setStorageInfo).catch(() => {});
-          void listProjectSnapshots(PROJECT_ID).then(setSnapshots).catch(() => {});
+          void listProjectSnapshots(activeProjectIdRef.current).then(setSnapshots).catch(() => {});
           setProjectModalOpen(true);
         }}
         onOpenAccount={() => setAccountModalOpen(true)}
@@ -4735,6 +5591,12 @@ export default function App() {
         <WelcomeScreen
           user={authState.user}
           signingIn={authState.signingIn}
+          projects={projectsList}
+          activeProjectId={activeProjectId}
+          vaultItems={vaultItems}
+          storageInfo={storageInfo}
+          proxyDiskBytes={proxyDiskBytes}
+          importingVault={importingVault}
           onStartEditing={(dontShowAgain) => {
             if (dontShowAgain) {
               try {
@@ -4745,7 +5607,33 @@ export default function App() {
             }
             setShowWelcome(false);
           }}
+          onOpenEditorTool={(tab, subTool) => {
+            setShowWelcome(false);
+            if (typeof window !== "undefined" && window.innerWidth < 1024) {
+              openMobileSheet(tab, subTool);
+            } else {
+              if (subTool) setRequestedToolSubTab(subTool);
+              setDesktopDrawerTab(tab);
+            }
+          }}
           onSignIn={() => void authState.signInWithGoogle()}
+          onCreateProject={(opts) => void handleCreateProject(opts)}
+          onCreateProjectWithFiles={(files, ratio) => void handleCreateProjectWithFiles(files, ratio)}
+          onOpenProject={(id) => void handleOpenProject(id)}
+          onRenameProject={(id, name) => void handleRenameProject(id, name)}
+          onMoveProjectToTrash={(id) => void handleMoveProjectToTrash(id)}
+          onRestoreProject={(id) => void handleRestoreProject(id)}
+          onDeleteProjectPermanently={(id) => void handleDeleteProjectPermanently(id)}
+          onEmptyTrash={() => void handleEmptyTrash()}
+          onUploadFilesToVault={(files) => void handleUploadFilesToVault(files)}
+          onDeleteVaultItem={(id) => void handleDeleteVaultItem(id)}
+          onUseVaultItemInNewProject={(item) => void handleUseVaultItemInNewProject(item)}
+          onAddVaultItemToActiveProject={(item) => void handleAddVaultItemToActiveProject(item)}
+          onClearProxyCache={() => {
+            void clearAllOpfsProxies()
+              .then(() => refreshHomeData())
+              .then(() => showToast("کش موقت پروکسی‌ها پاک‌سازی شد (پروژه‌ها و خزانه سالم ماندند)."));
+          }}
         />
       )}
 
@@ -4756,7 +5644,7 @@ export default function App() {
             user={authState.user}
             signingIn={authState.signingIn}
             authError={authState.authError}
-            currentProjectId={PROJECT_ID}
+            currentProjectId={activeProjectId}
             currentProjectName={projectName}
             cloudSyncing={cloudSyncing}
             cloudLastSavedAt={cloudLastSavedAt}

@@ -28,6 +28,7 @@ import {
   EFFECT_PRESETS,
   FILTER_PRESETS,
   MEME_PRESETS,
+  OVERLAY_ANIMATION_PRESETS,
   SFX_PRESETS,
   TRANSITION_PRESETS,
 } from "../data/presets";
@@ -40,6 +41,7 @@ import type {
   FilterId,
   FxLayerClip,
   MemeEvent,
+  OverlayAnimationId,
   OverlayVideoClip,
   SelectionTarget,
   SfxEvent,
@@ -50,6 +52,11 @@ import type {
   TransitionId,
   VideoSegment,
 } from "../types/editor";
+import {
+  computeCenteredCropForAspect,
+  CROP_RATIO_PRESETS,
+  type CropRatioId,
+} from "../utils/cropPresets";
 import {
   DEFAULT_TRACK_IDS,
   ensureTracks,
@@ -101,6 +108,7 @@ export interface CapCutTimelineProps {
   ) => void;
   onAddAudioTrackFile: () => void;
   onAddBrollClip: () => void;
+  onAddChromaOverlay?: () => void;
   onAddAnimatedOverlay: (kind: AnimatedOverlayKind) => void;
   onAddFxClip: (effect: EffectId) => void;
   onAddTransitionClip: (transition: TransitionId) => void;
@@ -200,6 +208,7 @@ export function CapCutTimeline({
   onMoveClip,
   onAddAudioTrackFile,
   onAddBrollClip,
+  onAddChromaOverlay,
   onAddAnimatedOverlay,
   onAddFxClip,
   onAddTransitionClip,
@@ -234,11 +243,11 @@ export function CapCutTimeline({
   const [headerWidth, setHeaderWidth] = useState<number>(() => {
     try {
       const raw = Number(localStorage.getItem(TRACK_HEADER_WIDTH_KEY));
-      if (Number.isFinite(raw) && raw >= 70 && raw <= 180) return raw;
+      if (Number.isFinite(raw) && raw >= 92 && raw <= 180) return raw;
     } catch {
       // ignore storage errors
     }
-    return typeof window !== "undefined" && window.innerWidth < 640 ? 76 : 96;
+    return typeof window !== "undefined" && window.innerWidth < 640 ? 98 : 118;
   });
   const [trackHeights, setTrackHeights] = useState<Record<string, number>>(() => {
     try {
@@ -1009,6 +1018,30 @@ export function CapCutTimeline({
             <Film className="w-3 h-3 text-blue-400" />
             B-roll
           </button>
+          {onAddChromaOverlay && (
+            <button
+              type="button"
+              data-testid="timeline-quick-add-chroma"
+              onClick={onAddChromaOverlay}
+              title="افزودن ویدیو یا تصویر با پرده سبز (کروماکی)"
+              className="hidden md:inline-flex items-center gap-1 h-6.5 px-2 text-[11px] font-semibold text-emerald-300 hover:text-emerald-100 bg-emerald-500/12 hover:bg-emerald-500/22 border border-emerald-400/25 rounded-md cursor-pointer whitespace-nowrap"
+            >
+              <Sparkles className="w-3 h-3" />
+              پرده سبز
+            </button>
+          )}
+          {onAddChromaOverlay && (
+            <button
+              type="button"
+              data-testid="timeline-quick-add-chroma"
+              onClick={onAddChromaOverlay}
+              title="افزودن ویدیو یا تصویر با پرده سبز (کروماکی)"
+              className="hidden md:inline-flex items-center gap-1 h-6.5 px-2 text-[11px] font-semibold text-emerald-300 hover:text-emerald-100 bg-emerald-500/12 hover:bg-emerald-500/22 border border-emerald-400/25 rounded-md cursor-pointer whitespace-nowrap"
+            >
+              <Sparkles className="w-3 h-3" />
+              پرده سبز
+            </button>
+          )}
 
           {removedSec > 0.05 && (
             <button
@@ -1278,6 +1311,30 @@ export function CapCutTimeline({
                   className="w-14 px-1 py-0.5 bg-[#090B0E] border border-white/10 rounded font-mono-num text-white"
                 />
               </label>
+              <label className="inline-flex items-center gap-1 text-slate-400 shrink-0">
+                ورود:
+                <select
+                  value={selectedText.animIn || "pop"}
+                  onChange={(e) => onUpdateTextOverlay(selectedText.id, { animIn: e.target.value as OverlayAnimationId })}
+                  className="px-1.5 py-0.5 bg-[#090B0E] border border-white/10 rounded text-white text-[10px]"
+                >
+                  {OVERLAY_ANIMATION_PRESETS.map((a) => (
+                    <option key={a.id} value={a.id}>{a.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="inline-flex items-center gap-1 text-slate-400 shrink-0">
+                خروج:
+                <select
+                  value={selectedText.animOut || "fade"}
+                  onChange={(e) => onUpdateTextOverlay(selectedText.id, { animOut: e.target.value as OverlayAnimationId })}
+                  className="px-1.5 py-0.5 bg-[#090B0E] border border-white/10 rounded text-white text-[10px]"
+                >
+                  {OVERLAY_ANIMATION_PRESETS.map((a) => (
+                    <option key={a.id} value={a.id}>{a.label}</option>
+                  ))}
+                </select>
+              </label>
             </>
           )}
 
@@ -1288,19 +1345,49 @@ export function CapCutTimeline({
                 value={selectedMeme.caption ?? ""}
                 onChange={(e) => onUpdateMemeEvent(selectedMeme.id, { caption: e.target.value })}
                 placeholder="زیرنویس میم"
-                className="w-32 px-2 py-0.5 bg-[#090B0E] border border-white/10 rounded text-white"
+                className="w-28 px-2 py-0.5 bg-[#090B0E] border border-white/10 rounded text-white"
               />
-              <label className="inline-flex items-center gap-1 text-slate-400">
+              <label className="inline-flex items-center gap-1 text-slate-400 shrink-0">
                 اندازه:
                 <input
                   type="range"
                   min={0.18}
-                  max={0.65}
-                  step={0.02}
-                  value={selectedMeme.scale ?? 0.34}
+                  max={1.4}
+                  step={0.04}
+                  value={selectedMeme.scale ?? 0.9}
                   onChange={(e) => onUpdateMemeEvent(selectedMeme.id, { scale: Number(e.target.value) })}
-                  className="w-16 studio-slider"
+                  className="w-14 studio-slider"
                 />
+              </label>
+              <label className="inline-flex items-center gap-1 text-slate-400 shrink-0">
+                کادر:
+                <select
+                  value={selectedMeme.cropAspect || "free"}
+                  onChange={(e) => {
+                    const id = e.target.value as CropRatioId;
+                    onUpdateMemeEvent(selectedMeme.id, {
+                      cropAspect: id,
+                      crop: computeCenteredCropForAspect(16, 9, id),
+                    });
+                  }}
+                  className="px-1.5 py-0.5 bg-[#090B0E] border border-white/10 rounded text-white text-[10px]"
+                >
+                  {CROP_RATIO_PRESETS.map((c) => (
+                    <option key={c.id} value={c.id}>{c.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="inline-flex items-center gap-1 text-slate-400 shrink-0">
+                خروج:
+                <select
+                  value={selectedMeme.animOut || "fade"}
+                  onChange={(e) => onUpdateMemeEvent(selectedMeme.id, { animOut: e.target.value as OverlayAnimationId })}
+                  className="px-1.5 py-0.5 bg-[#090B0E] border border-white/10 rounded text-white text-[10px]"
+                >
+                  {OVERLAY_ANIMATION_PRESETS.map((a) => (
+                    <option key={a.id} value={a.id}>{a.label}</option>
+                  ))}
+                </select>
               </label>
             </>
           )}
@@ -1332,8 +1419,71 @@ export function CapCutTimeline({
 
           {selectedBroll && (
             <>
-              <span className="text-sky-300 font-medium truncate max-w-[140px]">{selectedBroll.name}</span>
-              <label className="inline-flex items-center gap-1 text-slate-400">
+              <span className="text-sky-300 font-medium truncate max-w-[120px]">{selectedBroll.name}</span>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateBrollClip(selectedBroll.id, {
+                    chromaKey: {
+                      colorHex: selectedBroll.chromaKey?.colorHex || "#00ff00",
+                      similarity: selectedBroll.chromaKey?.similarity ?? 0.3,
+                      smoothness: selectedBroll.chromaKey?.smoothness ?? 0.12,
+                      spillSuppress: true,
+                      enabled: !selectedBroll.chromaKey?.enabled,
+                    },
+                  })
+                }
+                className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer shrink-0 ${
+                  selectedBroll.chromaKey?.enabled
+                    ? "bg-emerald-500/30 text-emerald-200 border border-emerald-400/50"
+                    : "bg-white/[0.07] text-slate-300 hover:bg-white/[0.14]"
+                }`}
+              >
+                پرده سبز {selectedBroll.chromaKey?.enabled ? "فعال" : "خاموش"}
+              </button>
+              <label className="inline-flex items-center gap-1 text-slate-400 shrink-0">
+                کادر:
+                <select
+                  value={selectedBroll.cropAspect || "free"}
+                  onChange={(e) => {
+                    const id = e.target.value as CropRatioId;
+                    onUpdateBrollClip(selectedBroll.id, {
+                      cropAspect: id,
+                      crop: computeCenteredCropForAspect(16, 9, id),
+                    });
+                  }}
+                  className="px-1.5 py-0.5 bg-[#090B0E] border border-white/10 rounded text-white text-[10px]"
+                >
+                  {CROP_RATIO_PRESETS.map((c) => (
+                    <option key={c.id} value={c.id}>{c.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="inline-flex items-center gap-1 text-slate-400 shrink-0">
+                ورود:
+                <select
+                  value={selectedBroll.animIn || "none"}
+                  onChange={(e) => onUpdateBrollClip(selectedBroll.id, { animIn: e.target.value as OverlayAnimationId })}
+                  className="px-1.5 py-0.5 bg-[#090B0E] border border-white/10 rounded text-white text-[10px]"
+                >
+                  {OVERLAY_ANIMATION_PRESETS.map((a) => (
+                    <option key={a.id} value={a.id}>{a.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="inline-flex items-center gap-1 text-slate-400 shrink-0">
+                خروج:
+                <select
+                  value={selectedBroll.animOut || "none"}
+                  onChange={(e) => onUpdateBrollClip(selectedBroll.id, { animOut: e.target.value as OverlayAnimationId })}
+                  className="px-1.5 py-0.5 bg-[#090B0E] border border-white/10 rounded text-white text-[10px]"
+                >
+                  {OVERLAY_ANIMATION_PRESETS.map((a) => (
+                    <option key={a.id} value={a.id}>{a.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="inline-flex items-center gap-1 text-slate-400 shrink-0">
                 شفافیت:
                 <input
                   type="range"
@@ -1342,7 +1492,7 @@ export function CapCutTimeline({
                   step={0.05}
                   value={selectedBroll.opacity}
                   onChange={(e) => onUpdateBrollClip(selectedBroll.id, { opacity: Number(e.target.value) })}
-                  className="w-16 studio-slider"
+                  className="w-14 studio-slider"
                 />
               </label>
             </>
@@ -1607,31 +1757,57 @@ export function CapCutTimeline({
             </button>
           </div>
 
-          {/* Active Sub-Track Headers */}
-          {visibleSubTracks.map((track) => (
+          {/* Active Sub-Track Headers with crisp colored bars & clear readable labels */}
+          {visibleSubTracks.map((track, trackIdx) => {
+            const dotClass =
+              track.kind === "audio"
+                ? "bg-emerald-400"
+                : track.kind === "image"
+                ? "bg-pink-400"
+                : track.kind === "text"
+                ? "bg-amber-400"
+                : track.kind === "sfx"
+                ? "bg-blue-400"
+                : track.kind === "broll"
+                ? "bg-sky-400"
+                : track.kind === "fx"
+                ? "bg-orange-400"
+                : track.kind === "transition"
+                ? "bg-cyan-400"
+                : track.kind === "overlay"
+                ? "bg-fuchsia-400"
+                : "bg-amber-300";
+            return (
             <div
               key={track.id}
               style={{ height: `${getTrackHeight(track.kind)}px` }}
-              className="shrink-0 px-1 flex items-center justify-between gap-0.5 border-b border-white/[0.05] text-[10px] text-slate-300 relative"
+              className={`shrink-0 px-1.5 flex items-center justify-between gap-1 border-b border-white/[0.1] text-[10.5px] font-semibold text-slate-100 relative ${
+                trackIdx % 2 === 0 ? "bg-[#0E1118]" : "bg-[#131722]"
+              }`}
             >
-              <span className="truncate text-[9.5px] sm:text-[10px]">
-                {track.kind === "image"
-                  ? "میم"
-                  : track.kind === "text"
-                  ? "متن"
-                  : track.kind === "sfx"
-                  ? "افکت صدا"
-                  : track.kind === "broll"
-                  ? "B-roll"
-                  : track.kind === "fx"
-                  ? "افکت"
-                  : track.kind === "transition"
-                  ? "ترنزیشن"
-                  : track.kind === "overlay"
-                  ? "موشن"
-                  : track.kind === "facecam"
-                  ? "فیس‌کم"
-                  : track.label}
+              <span className="truncate flex items-center gap-1.5 min-w-0">
+                <span className={`w-1.5 h-3.5 rounded-full shrink-0 ${dotClass}`} />
+                <span className="truncate">
+                  {track.kind === "image"
+                    ? "میم"
+                    : track.kind === "text"
+                    ? "متن"
+                    : track.kind === "sfx"
+                    ? "افکت صدا"
+                    : track.kind === "broll"
+                    ? "پرده سبز"
+                    : track.kind === "fx"
+                    ? "افکت"
+                    : track.kind === "transition"
+                    ? "ترنزیشن"
+                    : track.kind === "overlay"
+                    ? "موشن"
+                    : track.kind === "facecam"
+                    ? "فیس‌کم"
+                    : track.kind === "audio"
+                    ? "موسیقی"
+                    : track.label}
+                </span>
               </span>
               <div className="flex items-center shrink-0">
                 {track.kind !== "facecam" && (
@@ -1677,14 +1853,15 @@ export function CapCutTimeline({
               </div>
               {/* Vertical height drag-resizer for each sub-track */}
               <div
-                onPointerDown={(e) => beginHeightDrag(e, track.kind, 26, 78)}
+                onPointerDown={(e) => beginHeightDrag(e, track.kind, 28, 84)}
                 onPointerMove={handleHeightDragMove}
                 onPointerUp={endHeightDrag}
                 title={`تغییر ارتفاع لایه ${track.label}`}
                 className="absolute bottom-[-2px] left-0 right-0 h-[5px] cursor-ns-resize z-30 hover:bg-blue-400/50 transition-colors"
               />
             </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* Horizontal drag-resizer between Track Headers and Timeline Lanes */}
@@ -1885,8 +2062,18 @@ export function CapCutTimeline({
               </button>
             </div>
 
-            {/* Active Sub-Track Lanes */}
-            {visibleSubTracks.map((track) => (
+            {/* Active Sub-Track Lanes with alternating subtle contrast so every layer boundary is obvious */}
+            {visibleSubTracks.map((track, trackIdx) => {
+              const isEmpty =
+                (track.kind === "audio" && audioClips.length === 0) ||
+                (track.kind === "broll" && brollClips.length === 0) ||
+                (track.kind === "text" && textOverlays.length === 0) ||
+                (track.kind === "image" && memeEvents.length === 0) ||
+                (track.kind === "overlay" && animatedOverlays.length === 0) ||
+                (track.kind === "fx" && fxClips.length === 0) ||
+                (track.kind === "transition" && transitionClips.length === 0) ||
+                (track.kind === "sfx" && sfxEvents.length === 0);
+              return (
               <div
                 key={track.id}
                 ref={(el) => {
@@ -1899,8 +2086,18 @@ export function CapCutTimeline({
                   seekFromClientX(e.clientX);
                   handleTrackAdd(track);
                 }}
-                className="relative border-b border-white/[0.05]"
+                className={`relative border-b border-white/[0.1] ${
+                  trackIdx % 2 === 0 ? "bg-[#0B0E14]" : "bg-[#10141E]"
+                }`}
               >
+                {isEmpty && (
+                  <div
+                    dir="rtl"
+                    className="pointer-events-none h-full flex items-center px-3 text-[10px] text-slate-500/80"
+                  >
+                    لایه خالی {track.label} — دابل‌کلیک یا دکمه + برای افزودن
+                  </div>
+                )}
                 {track.kind === "audio" &&
                   audioClips.map((clip) =>
                     renderRangeClip({
@@ -2075,7 +2272,8 @@ export function CapCutTimeline({
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
 
             {/* Signature Crisp White CapCut Playhead Line */}
             <div

@@ -134,6 +134,15 @@ export const TRANSITION_PRESETS: Array<{ id: TransitionId; name: string; default
   { id: "film_burn", name: "سوختن فیلم", defaultDuration: 0.52 },
   { id: "liquid", name: "مایع موجی", defaultDuration: 0.6 },
   { id: "perspective", name: "چرخش پرسپکتیو", defaultDuration: 0.55 },
+  // 8 New CapCut / Reel-Style Transitions
+  { id: "blur_cross", name: "محو تاری (Blur Cross)", defaultDuration: 0.45 },
+  { id: "zoom_punch", name: "پانچ زوم سریع", defaultDuration: 0.32 },
+  { id: "rgb_warp", name: "وارپ رنگی RGB", defaultDuration: 0.42 },
+  { id: "flip_page", name: "برگ‌زدن سه‌بعدی", defaultDuration: 0.5 },
+  { id: "flash_cut", name: "کات فلش نئون", defaultDuration: 0.28 },
+  { id: "slide_up", name: "لغزش به بالا", defaultDuration: 0.4 },
+  { id: "slide_down", name: "لغزش به پایین", defaultDuration: 0.4 },
+  { id: "cinematic_dip", name: "فید سینمایی تیره", defaultDuration: 0.55 },
 ];
 
 export type SfxCategory =
@@ -292,6 +301,15 @@ export const OVERLAY_ANIMATION_PRESETS: Array<{
   { id: "word_by_word", label: "آشکارشدن کلمه‌به‌کلمه" },
   { id: "combo_epic", label: "ترکیبی حماسی (زوم + چرخش + پرش)" },
   { id: "fade", label: "محو نرم (Fade)" },
+  // 8 New Entrance & Exit Animations
+  { id: "blur_slide", label: "اسلاید محو (Blur Slide)" },
+  { id: "elastic_pop", label: "پاپ کشسان (Elastic Pop)" },
+  { id: "whip_zoom", label: "ویپ زوم سریع (Whip Zoom)" },
+  { id: "glitch_flash", label: "گلیچ و فلش (Glitch Flash)" },
+  { id: "flip_3d", label: "چرخش کارتی سه‌بعدی (Flip 3D)" },
+  { id: "vapor_fade", label: "بخار محو (Vapor Fade)" },
+  { id: "drop_bounce", label: "سقوط فنری (Drop Bounce)" },
+  { id: "cinematic_push", label: "پوش سینمایی (Cinematic Push)" },
 ];
 
 export interface MemePreset {
