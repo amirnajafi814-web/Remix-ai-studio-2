@@ -2,128 +2,119 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Private authenticated user profile owned strictly by the signed-in Google account.",
+      "description": "Private authenticated user profile for Remix Studio cloud sync.",
       "type": "object",
       "properties": {
         "uid": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID matching the document path ID."
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "displayName": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 100,
-          "description": "Display name shown in the account modal."
+          "maxLength": 100
         },
         "email": {
           "type": "string",
           "format": "email",
-          "maxLength": 200,
-          "description": "Optional verified email address isolated strictly to the owner."
+          "maxLength": 200
         },
         "photoURL": {
           "type": "string",
-          "format": "uri",
-          "maxLength": 500,
-          "description": "Optional Google avatar URL."
+          "maxLength": 500
         },
         "createdAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Immutable server timestamp set at creation."
+          "format": "date-time"
         },
         "updatedAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp refreshed on profile updates."
+          "format": "date-time"
         }
       },
       "required": ["uid", "displayName", "createdAt", "updatedAt"]
     },
     "CloudProject": {
       "title": "CloudProject",
-      "description": "Private video editor project metadata, timeline edits, and facecam settings (excluding binary media blobs).",
+      "description": "User-owned Remix Studio timeline project metadata and JSON-safe edit state (large video/audio binaries remain local in OPFS).",
       "type": "object",
       "properties": {
         "projectId": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 120,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Sanitized project ID matching the document ID."
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "ownerId": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID of the owning user."
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "name": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 160,
-          "description": "Project title."
+          "maxLength": 160
         },
         "channelMode": {
           "type": "string",
-          "enum": ["football", "boardgame", "eating", "jokes", "shopping", "dubbing", "vlog", "reaction", "podcast", "tech", "horror", "cooking"],
-          "description": "Selected channel editing preset mode."
+          "enum": [
+            "general",
+            "football",
+            "boardgame",
+            "eating",
+            "jokes",
+            "shopping",
+            "dubbing",
+            "vlog",
+            "reaction",
+            "podcast",
+            "tech",
+            "horror",
+            "cooking"
+          ]
         },
         "aspectRatio": {
           "type": "string",
-          "enum": ["16:9", "9:16", "1:1"],
-          "description": "Project canvas aspect ratio."
+          "enum": ["16:9", "9:16", "1:1"]
         },
         "targetMinutes": {
-          "type": "number",
-          "description": "Target export duration in minutes (0.5 to 180)."
+          "type": "number"
         },
         "duration": {
-          "type": "number",
-          "description": "Timeline source duration in seconds (0 to 43200)."
+          "type": "number"
         },
         "segmentCount": {
-          "type": "number",
-          "description": "Count of timeline video segments (0 to 5000)."
+          "type": "number"
         },
         "version": {
-          "type": "number",
-          "description": "Schema version number (1 to 100)."
+          "type": "number"
         },
         "isDemoMode": {
-          "type": "boolean",
-          "description": "Whether the project uses the built-in football demo canvas."
+          "type": "boolean"
         },
         "isDemoFacecam": {
-          "type": "boolean",
-          "description": "Whether the facecam layer uses the demo avatar."
+          "type": "boolean"
         },
         "facecamName": {
           "type": "string",
-          "maxLength": 160,
-          "description": "Optional filename of the attached facecam video."
+          "maxLength": 160
         },
         "facecamConfig": {
-          "type": "object",
-          "description": "Serializable facecam layout and audio cleanup settings map."
+          "type": "object"
         },
         "editorState": {
-          "type": "object",
-          "description": "Serializable multi-track timeline edits map (ephemeral blob/data URLs stripped)."
+          "type": "object"
         },
         "createdAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Immutable server timestamp set at creation."
+          "format": "date-time"
         },
         "updatedAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp refreshed on save."
+          "format": "date-time"
         }
       },
       "required": [
@@ -143,16 +134,88 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CloudSnapshot": {
+      "title": "CloudSnapshot",
+      "description": "Point-in-time recovery snapshot belonging to a user-owned cloud project.",
+      "type": "object",
+      "properties": {
+        "snapshotId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["manual", "pre_ai", "pre_export", "recovery", "pre_shorts"]
+        },
+        "keptDurationSec": {
+          "type": "number"
+        },
+        "segmentCount": {
+          "type": "number"
+        },
+        "channelMode": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "aspectRatio": {
+          "type": "string",
+          "enum": ["16:9", "9:16", "1:1"]
+        },
+        "editorState": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "snapshotId",
+        "projectId",
+        "ownerId",
+        "label",
+        "reason",
+        "keptDurationSec",
+        "segmentCount",
+        "channelMode",
+        "aspectRatio",
+        "editorState",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private user profile documents restricted strictly to the owning verified user."
+      "description": "Private user profile isolated strictly to its owner."
     },
     "/users/{userId}/projects/{projectId}": {
       "schema": { "$ref": "#/entities/CloudProject" },
-      "description": "Private cloud-synced video editor projects belonging strictly to the parent user."
+      "description": "Private cloud-synced Remix Studio projects scoped strictly to the owning user."
+    },
+    "/users/{userId}/projects/{projectId}/snapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/CloudSnapshot" },
+      "description": "Private recovery snapshots for a user-owned project, gated by parent project ownership."
     }
   }
 }

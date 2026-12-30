@@ -24,8 +24,8 @@ export default defineConfig(() => {
           name: 'تدوینگر — استودیوی هوشمند تدوین ویدیو',
           short_name: 'تدوینگر',
           description: 'استودیوی حرفه‌ای و آفلاین تدوین ویدیو با خروجی واقعی MP4، ردیابی دوربین و ذخیره محلی.',
-          theme_color: '#0B0D11',
-          background_color: '#0B0D11',
+          theme_color: '#0E0B0A',
+          background_color: '#0E0B0A',
           display: 'standalone',
           orientation: 'any',
           lang: 'fa',
@@ -56,10 +56,29 @@ export default defineConfig(() => {
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff,woff2}'],
           cleanupOutdatedCaches: true,
+          skipWaiting: true,
+          clientsClaim: true,
+          navigateFallback: '/index.html',
+          navigateFallbackDenylist: [/^\/api\//, /\/assets\/aistudio\//, /\/fonts\//],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [
             {
-              urlPattern: /\/src\/assets\/images\/.*\.(?:jpg|jpeg|png|webp)$/i,
+              urlPattern: ({ request }) => request.mode === 'navigate',
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'tadvingar-pages',
+                networkTimeoutSeconds: 3,
+                expiration: {
+                  maxEntries: 10,
+                  maxAgeSeconds: 60 * 60 * 24 * 7,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/(?:src\/)?assets\/(?:images\/)?.*\.(?:jpg|jpeg|png|webp)$/i,
               handler: 'CacheFirst',
               options: {
                 cacheName: 'studio-media-assets',
@@ -80,6 +99,34 @@ export default defineConfig(() => {
                 expiration: {
                   maxEntries: 10,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/fonts\/.*\.ttf$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'studio-local-fonts',
+                expiration: {
+                  maxEntries: 30,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/assets\/aistudio\/.*\.mp3$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'studio-local-sfx',
+                expiration: {
+                  maxEntries: 30,
+                  maxAgeSeconds: 60 * 60 * 24 * 90,
                 },
                 cacheableResponse: {
                   statuses: [0, 200],

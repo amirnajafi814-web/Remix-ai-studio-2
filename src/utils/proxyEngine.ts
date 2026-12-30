@@ -324,7 +324,7 @@ export async function generateStreamingVideoProxy(
 
       const t = Math.min(safeDuration, i / fps);
       if (isDemoSource || !videoEl) {
-        drawDemoSourceFrame(ctx, width, height, t, channelMode || "football");
+        drawDemoSourceFrame(ctx, width, height, t, channelMode || "general");
       } else {
         await seekExact(videoEl, t);
         ctx.fillStyle = "#000000";

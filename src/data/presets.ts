@@ -143,6 +143,31 @@ export const TRANSITION_PRESETS: Array<{ id: TransitionId; name: string; default
   { id: "slide_up", name: "لغزش به بالا", defaultDuration: 0.4 },
   { id: "slide_down", name: "لغزش به پایین", defaultDuration: 0.4 },
   { id: "cinematic_dip", name: "فید سینمایی تیره", defaultDuration: 0.55 },
+  // 24 New Transitions from CapCut Screenshots
+  { id: "slash_reveal", name: "اسلش مورب (Slash Reveal)", defaultDuration: 0.36 },
+  { id: "dreamy_halo", name: "هاله رویایی (Dreamy Halo)", defaultDuration: 0.56 },
+  { id: "raindrops_tr", name: "قطرات باران (Raindrops)", defaultDuration: 0.58 },
+  { id: "ink_bloom", name: "شکوفه جوهر (Ink Bloom)", defaultDuration: 0.62 },
+  { id: "diamond_zoom", name: "زوم الماسی (Diamond Zoom)", defaultDuration: 0.44 },
+  { id: "retro_flicker", name: "فلیکر رترو (Retro Flicker)", defaultDuration: 0.42 },
+  { id: "black_flash", name: "فلش سیاه (Black Flash)", defaultDuration: 0.28 },
+  { id: "vintage_film_tr", name: "فیلم قدیمی خط‌دار (Vintage Film)", defaultDuration: 0.54 },
+  { id: "shake_tr", name: "لرزش ضربه‌ای (Shake)", defaultDuration: 0.34 },
+  { id: "snow_morph", name: "مورف برفی (Snow Morph)", defaultDuration: 0.56 },
+  { id: "damaged_tape", name: "نوار VHS خراب (Damaged Tape)", defaultDuration: 0.48 },
+  { id: "horizontal_open", name: "بازشدن افقی (Horizontal Open)", defaultDuration: 0.44 },
+  { id: "bokeh_fade", name: "محو بوکه طلایی (Bokeh Fade)", defaultDuration: 0.58 },
+  { id: "camera_focus", name: "فوکوس دوربین (Camera Focus)", defaultDuration: 0.46 },
+  { id: "sunset_glow", name: "تابش غروب (Sunset Glow)", defaultDuration: 0.54 },
+  { id: "smoke_unveil", name: "پرده‌برداری دود (Smoke Unveil)", defaultDuration: 0.6 },
+  { id: "neon_sweep", name: "جاروب نئون (Neon Sweep)", defaultDuration: 0.42 },
+  { id: "vertical_close", name: "بسته‌شدن عمودی (Vertical Close)", defaultDuration: 0.4 },
+  { id: "tv_on", name: "روشن‌شدن تلویزیون (TV On)", defaultDuration: 0.36 },
+  { id: "eclipse_expand", name: "بازشدن کسوف (Eclipse Expand)", defaultDuration: 0.52 },
+  { id: "vertical_blur", name: "تاری عمودی (Vertical Blur)", defaultDuration: 0.42 },
+  { id: "scan_flash", name: "اسکن فلش (Scan Flash)", defaultDuration: 0.34 },
+  { id: "fire_line", name: "خط آتش (Fire Line)", defaultDuration: 0.48 },
+  { id: "square_shrink", name: "جمع‌شدن مربعی (Square Shrink)", defaultDuration: 0.42 },
 ];
 
 export type SfxCategory =
@@ -153,6 +178,11 @@ export type SfxCategory =
   | "سینمایی"
   | "فوتبال و گیم"
   | "طبیعی و محیطی"
+  | "حیوانات"
+  | "ماشین"
+  | "تایپ"
+  | "گیم اور"
+  | "صحبت"
   | "سفارشی";
 
 export interface SfxPreset {
@@ -246,8 +276,50 @@ export const SFX_PRESETS: SfxPreset[] = [
   { id: "censor_multi", name: "چند بوق سانسور پیاپی", category: "طنز", duration: 0.5 },
   { id: "applause", name: "تشویق حضار", category: "هیجان", duration: 1.6 },
   { id: "crowd_cheer", name: "هیجان و هورای ورزشگاه", category: "هیجان", duration: 2.0 },
-  { id: "typewriter", name: "کلیک تایپ", category: "ترنزیشن", duration: 0.3 },
+  { id: "typewriter", name: "کلیک تایپ", category: "تایپ", duration: 0.3 },
   { id: "rewind", name: "بازگشت زمان", category: "طنز", duration: 0.55 },
+  // 15 Uploaded Real MP3 Sound Effects
+  { id: "mp3_wow", name: "واااو! (WOW)", category: "هیجان", duration: 2.01, note: "MP3 اصلی" },
+  { id: "mp3_wasted", name: "WASTED (باخت سینمایی)", category: "گیم اور", duration: 4.46, note: "MP3 اصلی" },
+  { id: "mp3_suspence", name: "تعلیق و دلهره (Suspense)", category: "سینمایی", duration: 15.77, note: "MP3 اصلی" },
+  { id: "mp3_stomp_logo", name: "کوبش لوگو (Stomp Logo)", category: "تأکید", duration: 6.53, note: "MP3 اصلی" },
+  { id: "mp3_sneaky", name: "مخفی‌کاری و شیطنت (Sneaky)", category: "طنز", duration: 16.63, note: "MP3 اصلی" },
+  { id: "mp3_scream", name: "فریاد شوک و وحشت (Scream)", category: "طنز", duration: 3.03, note: "MP3 اصلی" },
+  { id: "mp3_sad_violin", name: "ویولن غمگین میم (Sad Violin)", category: "طنز", duration: 20.16, note: "MP3 اصلی" },
+  { id: "mp3_sad_piano", name: "پیانو غمگین و درام (Sad Piano)", category: "سینمایی", duration: 8.46, note: "MP3 اصلی" },
+  { id: "mp3_run", name: "فرار کن! (RUN)", category: "هیجان", duration: 8.42, note: "MP3 اصلی" },
+  { id: "mp3_party_time", name: "جشن و پارتی (Party Time)", category: "هیجان", duration: 13.61, note: "MP3 اصلی" },
+  { id: "mp3_investigation", name: "حالت کارآگاهی (Investigation)", category: "سینمایی", duration: 19.19, note: "MP3 اصلی" },
+  { id: "mp3_fun_play", name: "ریتم شاد و بازیگوش (Fun Play)", category: "طنز", duration: 9.18, note: "MP3 اصلی" },
+  { id: "mp3_fun_thinking", name: "فکر کردن خنده‌دار (Fun Thinking)", category: "طنز", duration: 13.97, note: "MP3 اصلی" },
+  { id: "mp3_fail", name: "باخت و فیل (Fail)", category: "گیم اور", duration: 4.46, note: "MP3 اصلی" },
+  { id: "mp3_crickets", name: "جیرجیرک سکوت معذب (Crickets)", category: "طبیعی و محیطی", duration: 8.32, note: "MP3 اصلی" },
+  // Animals
+  { id: "animal_cat_meow", name: "میو گربه", category: "حیوانات", duration: 0.65 },
+  { id: "animal_dog_bark", name: "پارس سگ", category: "حیوانات", duration: 0.52 },
+  { id: "animal_duck_quack", name: "کواک اردک (طنز)", category: "حیوانات", duration: 0.48 },
+  { id: "animal_bird_chirp", name: "جیک‌جیک پرنده", category: "حیوانات", duration: 0.65 },
+  // Cars & Vehicles
+  { id: "car_horn", name: "بوق ماشین (بیپ بیپ)", category: "ماشین", duration: 0.78 },
+  { id: "car_engine_rev", name: "گاز دادن موتور ماشین", category: "ماشین", duration: 1.4 },
+  { id: "car_tire_screech", name: "ترمز شدید لاستیک", category: "ماشین", duration: 0.94 },
+  // Typing
+  { id: "typing_mechanical", name: "تایپ کیبورد مکانیکی", category: "تایپ", duration: 0.92 },
+  { id: "typing_phone_tap", name: "تایپ لمسی گوشی", category: "تایپ", duration: 0.62 },
+  { id: "typing_fast_burst", name: "تایپ تند و پیوسته", category: "تایپ", duration: 0.85 },
+  // Lose / Game Over
+  { id: "gameover_classic", name: "گیم اور کلاسیک ۸بیتی", category: "گیم اور", duration: 1.25 },
+  { id: "gameover_powerdown", name: "خاموش‌شدن سیستم (Power Down)", category: "گیم اور", duration: 1.08 },
+  { id: "gameover_buzzer", name: "بوق خطای باخت مسابقه", category: "گیم اور", duration: 0.74 },
+  // Talking / Voice
+  { id: "voice_mumble_talk", name: "پچ‌پچ کارتونی صحبت کردن", category: "صحبت", duration: 0.75 },
+  { id: "voice_huh_question", name: "هان؟! (سؤالی کارتونی)", category: "صحبت", duration: 0.36 },
+  { id: "voice_radio_chatter", name: "مکالمه بی‌سیم / رادیو", category: "صحبت", duration: 0.88 },
+  // Weather & Extra FX
+  { id: "weather_rain_loop", name: "ریزش باران آرام", category: "طبیعی و محیطی", duration: 1.95 },
+  { id: "weather_thunder", name: "رعد و برق شدید", category: "طبیعی و محیطی", duration: 1.9 },
+  { id: "fx_firework_pop", name: "فشفشه و ترکیدن آتش‌بازی", category: "هیجان", duration: 1.08 },
+  { id: "sfx_cash_register", name: "صندوق پول (کا-چینگ!)", category: "تأکید", duration: 0.65 },
 ];
 
 export const ANIMATED_OVERLAY_PRESETS: Array<{
@@ -280,6 +352,14 @@ export const ANIMATED_OVERLAY_PRESETS: Array<{
   { id: "pulse_ring", name: "حلقه موجی", desc: "ضربه راداری روی مرکز تصویر", defaultColor: "#F59E0B", category: "اکشن", mobileCost: "سبک" },
   { id: "rec_badge", name: "نشان REC", desc: "نشانگر دوربین در حال ضبط", defaultColor: "#EF4444", category: "راهنما", mobileCost: "سبک" },
   { id: "matrix_rain", name: "باران دیجیتال", desc: "کدهای ریزان برای گیم و تک", defaultColor: "#34D399", category: "اکشن", mobileCost: "سبک" },
+  { id: "rain_fall", name: "ریزش باران", desc: "قطرات واقعی باران با شدت و سرعت قابل تنظیم", defaultColor: "#93C5FD", category: "محیطی", mobileCost: "سبک" },
+  { id: "snow_fall", name: "ریزش برف", desc: "دانه‌های لطیف برف با باد ملایم", defaultColor: "#F8FAFC", category: "محیطی", mobileCost: "سبک" },
+  { id: "crying_tears", name: "گریه و اشک", desc: "قطرات اشک طنز و دراماتیک روی تصویر", defaultColor: "#38BDF8", category: "طنز", mobileCost: "سبک" },
+  { id: "wind_gust_fx", name: "وزش باد و جریان هوا", desc: "خطوط تند باد و ذرات متحرک", defaultColor: "#CBD5E1", category: "محیطی", mobileCost: "سبک" },
+  { id: "fireworks_spark", name: "فشفشه و آتش‌بازی", desc: "جرقه و انفجارهای رنگارنگ جشن", defaultColor: "#FDE047", category: "اکشن", mobileCost: "متوسط" },
+  { id: "falling_leaves", name: "ریزش برگ پاییزی", desc: "برگ‌های نارنجی و طلایی معلق در هوا", defaultColor: "#F97316", category: "محیطی", mobileCost: "سبک" },
+  { id: "bubble_float", name: "حباب‌های شناور", desc: "حباب‌های شفاف و درخشان صعودی", defaultColor: "#A5F3FC", category: "محیطی", mobileCost: "سبک" },
+  { id: "star_twinkle", name: "درخشش ستاره‌ها", desc: "ستاره‌های چشمک‌زن رویایی", defaultColor: "#FEF08A", category: "محیطی", mobileCost: "سبک" },
 ];
 
 export const OVERLAY_ANIMATION_PRESETS: Array<{
@@ -1213,11 +1293,21 @@ export const FONT_FAMILY_PRESETS: Array<{
   cssFamily: string;
   lang: "fa" | "en";
 }> = [
-  { id: "vazirmatn", label: "وزیرمتن (استاندارد)", cssFamily: '"Vazirmatn", sans-serif', lang: "fa" },
-  { id: "lalezar", label: "لاله‌زار (تیتر طنز و یوتیوب)", cssFamily: '"Lalezar", "Vazirmatn", sans-serif', lang: "fa" },
-  { id: "readex", label: "ریدکس پرو (مدرن)", cssFamily: '"Readex Pro", "Vazirmatn", sans-serif', lang: "fa" },
-  { id: "amiri", label: "امیری (کلاسیک/سینمایی)", cssFamily: '"Amiri", serif', lang: "fa" },
-  { id: "nastaliq", label: "نستعلیق (شعر و عنوان)", cssFamily: '"Noto Nastaliq Urdu", "Amiri", serif', lang: "fa" },
+  { id: "vazirmatn", label: "وزیرمتن (محلی TTF)", cssFamily: '"Vazirmatn", sans-serif', lang: "fa" },
+  { id: "lalezar", label: "لاله‌زار (تیتر یوتیوب TTF)", cssFamily: '"Lalezar", "Vazirmatn", sans-serif', lang: "fa" },
+  { id: "sahel", label: "ساحل (محبوب و خوانا TTF)", cssFamily: '"Sahel", "Vazirmatn", sans-serif', lang: "fa" },
+  { id: "samim", label: "صمیم (نرم و دوستانه TTF)", cssFamily: '"Samim", "Vazirmatn", sans-serif', lang: "fa" },
+  { id: "shabnam", label: "شبنم (شیک و مینیمال TTF)", cssFamily: '"Shabnam", "Vazirmatn", sans-serif', lang: "fa" },
+  { id: "parastoo", label: "پرستو (رسمی و تمیز TTF)", cssFamily: '"Parastoo", "Vazirmatn", sans-serif', lang: "fa" },
+  { id: "tanha", label: "تنها (مدرن و متمایز TTF)", cssFamily: '"Tanha", "Vazirmatn", sans-serif', lang: "fa" },
+  { id: "baloo_fa", label: "بالو فارسی (گرد و طنز TTF)", cssFamily: '"Baloo Bhaijaan 2", "Lalezar", sans-serif', lang: "fa" },
+  { id: "changa", label: "چانگا (گیمینگ و اسپرت TTF)", cssFamily: '"Changa", "Vazirmatn", sans-serif', lang: "fa" },
+  { id: "mada", label: "مدا (مکمل مدرن TTF)", cssFamily: '"Mada", "Vazirmatn", sans-serif', lang: "fa" },
+  { id: "markazi", label: "مرکزی تکست (تیتر خبری TTF)", cssFamily: '"Markazi Text", "Amiri", serif', lang: "fa" },
+  { id: "readex", label: "ریدکس پرو (مدرن TTF)", cssFamily: '"Readex Pro", "Vazirmatn", sans-serif', lang: "fa" },
+  { id: "amiri", label: "امیری (کلاسیک/سینمایی TTF)", cssFamily: '"Amiri", serif', lang: "fa" },
+  { id: "nastaliq", label: "نستعلیق (شعر و عنوان TTF)", cssFamily: '"Noto Nastaliq Urdu", "Amiri", serif', lang: "fa" },
+  { id: "vazircode", label: "وزیر کد (تک/گیم TTF)", cssFamily: '"Vazir Code", "JetBrains Mono", monospace', lang: "fa" },
   { id: "anton", label: "Anton (پانچ انگلیسی)", cssFamily: '"Anton", Impact, sans-serif', lang: "en" },
   { id: "bebas", label: "Bebas Neue (سینمایی)", cssFamily: '"Bebas Neue", sans-serif', lang: "en" },
   { id: "oswald", label: "Oswald (تیتر ورزشی)", cssFamily: '"Oswald", sans-serif', lang: "en" },
@@ -1422,6 +1512,16 @@ export function createInitialStateForMode(
       rampPreset: "hero_slow" | "montage" | "bullet_time" | "flash_in";
     }
   > = {
+    general: {
+      labels: ["شروع ویدیو", "بخش اصلی", "لحظه جذاب", "جمع‌بندی"],
+      cats: ["intro", "climax", "fail", "laugh"],
+      titleText: "لحظه‌ای زیبا برای تدوین",
+      memeId: "shocked_cat",
+      memeCaption: "لحظه عالی!",
+      sfxLast: "whoosh",
+      rampIdx: 2,
+      rampPreset: "flash_in",
+    },
     boardgame: {
       labels: ["شروع بازی و چیدن مهره‌ها", "کل‌کل و بلوف سنگین", "خیانت غیرمنتظره!", "نوبت آخر و اعلام برنده"],
       cats: ["rules", "climax", "fail", "laugh"],
@@ -1535,6 +1635,9 @@ export function createInitialStateForMode(
   };
 
   const p = presets[mode];
+  const hideFacecamByDefault =
+    mode === "general" || mode === "vlog" || mode === "dubbing" || mode === "cooking";
+  const quietMode = mode === "general";
   return {
     segments: [
       {
@@ -1544,12 +1647,12 @@ export function createInitialStateForMode(
         keep: true,
         label: p.labels[0],
         category: p.cats[0],
-        camMode: mode === "dubbing" ? "gameplay_full" : "facecam_full",
+        camMode: hideFacecamByDefault ? "gameplay_full" : "facecam_full",
         speed: 1,
-        filter: "vibrant",
-        effect: "punch_in",
+        filter: quietMode ? "none" : "vibrant",
+        effect: quietMode ? "none" : "punch_in",
         transition: "cut",
-        zoomLevel: 1.04,
+        zoomLevel: quietMode ? 1 : 1.04,
       },
       {
         id: "seg-2",
@@ -1558,13 +1661,13 @@ export function createInitialStateForMode(
         keep: true,
         label: p.labels[1],
         category: p.cats[1],
-        camMode: "pip",
+        camMode: hideFacecamByDefault ? "gameplay_full" : "pip",
         speed: 1,
-        speedRamp: p.rampIdx === 1 ? createSpeedRampFromPreset(p.rampPreset, "smooth") : undefined,
-        filter: mode === "jokes" ? "noir" : "cinematic",
-        effect: "zoom_in",
-        transition: "zoom",
-        zoomLevel: 1.05,
+        speedRamp: !quietMode && p.rampIdx === 1 ? createSpeedRampFromPreset(p.rampPreset, "smooth") : undefined,
+        filter: quietMode ? "none" : mode === "jokes" ? "noir" : "cinematic",
+        effect: quietMode ? "none" : "zoom_in",
+        transition: quietMode ? "fade" : "zoom",
+        zoomLevel: quietMode ? 1 : 1.05,
       },
       {
         id: "seg-3",
@@ -1573,13 +1676,13 @@ export function createInitialStateForMode(
         keep: true,
         label: p.labels[2],
         category: p.cats[2],
-        camMode: "pip_zoom",
+        camMode: hideFacecamByDefault ? "gameplay_full" : "pip_zoom",
         speed: 1,
-        speedRamp: p.rampIdx === 2 ? createSpeedRampFromPreset(p.rampPreset, "smooth") : undefined,
-        filter: "warm",
-        effect: "shake",
-        transition: "flash",
-        zoomLevel: 1.08,
+        speedRamp: !quietMode && p.rampIdx === 2 ? createSpeedRampFromPreset(p.rampPreset, "smooth") : undefined,
+        filter: quietMode ? "warm" : "warm",
+        effect: quietMode ? "none" : "shake",
+        transition: quietMode ? "fade" : "flash",
+        zoomLevel: quietMode ? 1.02 : 1.08,
       },
       {
         id: "seg-4",
@@ -1588,42 +1691,48 @@ export function createInitialStateForMode(
         keep: true,
         label: p.labels[3],
         category: p.cats[3],
-        camMode: "pip_zoom",
+        camMode: hideFacecamByDefault ? "gameplay_full" : "pip_zoom",
         speed: 1,
-        filter: "cinematic",
-        effect: "zoom_in",
-        transition: "wipe_left",
-        zoomLevel: 1.06,
+        filter: quietMode ? "none" : "cinematic",
+        effect: quietMode ? "none" : "zoom_in",
+        transition: quietMode ? "fade" : "wipe_left",
+        zoomLevel: quietMode ? 1 : 1.06,
       },
     ],
-    sfxEvents: [
-      { id: "sfx-1", time: 0.3, sfxId: "whoosh", volume: 0.72, label: "شروع" },
-      { id: "sfx-2", time: q2, sfxId: p.sfxLast, volume: 0.75, label: "تأکید طنز" },
-    ],
-    memeEvents: [
-      {
-        id: "meme-1",
-        start: Number((q2 + 0.6).toFixed(2)),
-        end: Number(Math.min(d - 0.5, q2 + 3.2).toFixed(2)),
-        memeId: p.memeId,
-        caption: p.memeCaption,
-        x: 0.24,
-        y: 0.3,
-        scale: 0.85,
-        animation: "pop",
-      },
-    ],
-    textOverlays: [
-      {
-        id: "txt-1",
-        start: 0.5,
-        end: Number(Math.min(q1 - 0.5, 4).toFixed(2)),
-        text: p.titleText,
-        style: "bold_pop",
-        x: 0.5,
-        y: 0.82,
-        scale: 1,
-      },
-    ],
+    sfxEvents: quietMode
+      ? []
+      : [
+          { id: "sfx-1", time: 0.3, sfxId: "whoosh", volume: 0.72, label: "شروع" },
+          { id: "sfx-2", time: q2, sfxId: p.sfxLast, volume: 0.75, label: "تأکید طنز" },
+        ],
+    memeEvents: quietMode
+      ? []
+      : [
+          {
+            id: "meme-1",
+            start: Number((q2 + 0.6).toFixed(2)),
+            end: Number(Math.min(d - 0.5, q2 + 3.2).toFixed(2)),
+            memeId: p.memeId,
+            caption: p.memeCaption,
+            x: 0.24,
+            y: 0.3,
+            scale: 0.85,
+            animation: "pop",
+          },
+        ],
+    textOverlays: quietMode
+      ? []
+      : [
+          {
+            id: "txt-1",
+            start: 0.5,
+            end: Number(Math.min(q1 - 0.5, 4).toFixed(2)),
+            text: p.titleText,
+            style: "bold_pop",
+            x: 0.5,
+            y: 0.82,
+            scale: 1,
+          },
+        ],
   };
 }

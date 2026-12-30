@@ -11,11 +11,13 @@ import {
   XCircle,
 } from "lucide-react";
 import type {
+  PerformanceProfile,
   ProxyMediaRecord,
   ProxyQuality,
   ProxyResolution,
   ProxySettings,
 } from "../types/editor";
+import { getRecommended8kWorkflowTip } from "../utils/deviceProfiles";
 import { formatBytes } from "../utils/exportPlanner";
 import {
   estimateProxySizeBytes,
@@ -40,6 +42,8 @@ interface ProxyPanelProps {
   onDeleteProxy: (mediaId: string) => void;
   onClearAllProxies: () => void;
   onRelinkOriginal: () => void;
+  performanceProfile?: PerformanceProfile;
+  freeBytes?: number | null;
 }
 
 const STATUS_LABELS: Record<ProxyMediaRecord["status"], string> = {
@@ -70,6 +74,8 @@ export function ProxyPanel({
   onDeleteProxy,
   onClearAllProxies,
   onRelinkOriginal,
+  performanceProfile = "balanced",
+  freeBytes = null,
 }: ProxyPanelProps) {
   const mem = getMemoryHealthSnapshot();
   const estProxyBytes = estimateProxySizeBytes(
@@ -78,15 +84,21 @@ export function ProxyPanel({
     proxySettings.quality
   );
   const mainProxy = proxyRecords.find((r) => r.sourceKind === "main_video");
+  const workflow8kTip = getRecommended8kWorkflowTip({
+    sourceWidth,
+    sourceHeight,
+    profile: performanceProfile,
+    freeBytes,
+  });
 
   return (
-    <div className="p-3 rounded-lg bg-[#0D1016] border border-white/[0.08] space-y-3">
+    <div className="p-3 rounded-xl bg-[#16100E] border border-amber-200/[0.1] space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#FBF4ED]">
           <Layers className="w-3.5 h-3.5 text-amber-400" />
           سیستم پروکسی و فایل‌های سنگین (۳۰GB+)
         </div>
-        <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+        <label className="inline-flex items-center gap-1.5 text-[11px] text-amber-100/80 cursor-pointer">
           <input
             type="checkbox"
             checked={proxySettings.enabled}
@@ -105,33 +117,44 @@ export function ProxyPanel({
         </span>
       </div>
 
+      {workflow8kTip && (
+        <div
+          data-testid="proxy-8k-tip"
+          className="flex items-start gap-2 p-2.5 rounded-md bg-amber-500/12 border border-amber-400/35 text-[10.5px] text-amber-100 leading-5"
+        >
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+          <span>{workflow8kTip}</span>
+        </div>
+      )}
+
       {/* Resolution & quality config */}
       <div className="grid grid-cols-2 gap-2 text-[11px]">
         <div className="space-y-1">
-          <label className="block text-slate-400">وضوح پروکسی</label>
+          <label className="block text-amber-100/70">وضوح پروکسی</label>
           <select
             aria-label="وضوح پروکسی"
             value={proxySettings.resolution}
             onChange={(e) =>
               onChangeSettings({ resolution: e.target.value as ProxyResolution })
             }
-            className="w-full px-2 py-1.5 rounded bg-[#171B24] border border-white/10 text-slate-100"
+            className="w-full px-2 py-1.5 rounded bg-[#1A1310] border border-amber-200/[0.12] text-[#FBF4ED]"
           >
             <option value="360p">360p (فوق‌سبک موبایل)</option>
-            <option value="480p">480p (پیشنهادی ۸GB RAM)</option>
+            <option value="480p">480p (پیشنهادی نوت ۱۴)</option>
             <option value="540p">540p (متعادل)</option>
-            <option value="720p">720p (واضح)</option>
+            <option value="720p">720p (واضح / S24 خنک)</option>
+            <option value="1080p">1080p (مخصوص فایل 8K / S24 Ultra)</option>
           </select>
         </div>
         <div className="space-y-1">
-          <label className="block text-slate-400">کیفیت پروکسی</label>
+          <label className="block text-amber-100/70">کیفیت پروکسی</label>
           <select
             aria-label="کیفیت پروکسی"
             value={proxySettings.quality}
             onChange={(e) =>
               onChangeSettings({ quality: e.target.value as ProxyQuality })
             }
-            className="w-full px-2 py-1.5 rounded bg-[#171B24] border border-white/10 text-slate-100"
+            className="w-full px-2 py-1.5 rounded bg-[#1A1310] border border-amber-200/[0.12] text-[#FBF4ED]"
           >
             <option value="fast">سریع و کم‌حجم</option>
             <option value="balanced">متعادل</option>
@@ -141,13 +164,13 @@ export function ProxyPanel({
       </div>
 
       {/* Current main source summary + Generate / Relink */}
-      <div className="p-2.5 rounded-md bg-[#141822] border border-white/[0.06] space-y-2 text-[11px]">
+      <div className="p-2.5 rounded-md bg-[#1A1310] border border-amber-200/[0.08] space-y-2 text-[11px]">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <div className="font-semibold text-slate-100 truncate">
+            <div className="font-semibold text-[#FBF4ED] truncate">
               {sourceName}
             </div>
-            <div className="text-[10px] text-slate-400">
+            <div className="text-[10px] text-amber-100/55">
               {isDemoMode ? (
                 "ویدیوی نمونه"
               ) : (
@@ -177,7 +200,7 @@ export function ProxyPanel({
                 ? "bg-amber-500/20 text-amber-300"
                 : mainProxy?.status === "interrupted" || mainProxy?.status === "error"
                 ? "bg-red-500/20 text-red-300"
-                : "bg-white/[0.06] text-slate-300"
+                : "bg-amber-200/[0.08] text-amber-100/80"
             }`}
           >
             {mainProxy ? STATUS_LABELS[mainProxy.status] : "آماده ساخت"}
@@ -226,7 +249,7 @@ export function ProxyPanel({
             <button
               type="button"
               onClick={onGenerateMainProxy}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold bg-amber-500 hover:bg-amber-400 text-[#0B0D11] rounded-md cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold bg-gradient-to-l from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-[#140D08] rounded-md cursor-pointer"
             >
               <RefreshCw className="w-3 h-3" />
               {mainProxy?.status === "ready" ? "بازسازی پروکسی" : "ساخت پروکسی پس‌زمینه"}
@@ -245,7 +268,7 @@ export function ProxyPanel({
           <button
             type="button"
             onClick={onRelinkOriginal}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium bg-white/[0.07] hover:bg-white/[0.12] text-slate-200 rounded-md cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium bg-white/[0.07] hover:bg-white/[0.12] border border-amber-200/[0.08] text-amber-100/90 rounded-md cursor-pointer"
           >
             اتصال مجدد فایل اصلی
           </button>
@@ -266,13 +289,13 @@ export function ProxyPanel({
 
       {/* Proxy cache storage + Android 8GB RAM monitor */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px]">
-        <div className="p-2 rounded bg-[#141822] border border-white/[0.05] space-y-1">
-          <div className="flex items-center justify-between text-slate-300">
+        <div className="p-2 rounded bg-[#1A1310] border border-amber-200/[0.08] space-y-1">
+          <div className="flex items-center justify-between text-amber-100/75">
             <span className="inline-flex items-center gap-1">
               <HardDrive className="w-3 h-3 text-amber-400" />
               کش پروکسی OPFS
             </span>
-            <span dir="ltr" className="font-mono-num text-slate-100 inline-block">
+            <span dir="ltr" className="font-mono-num text-[#FBF4ED] inline-block">
               {formatBytes(proxyDiskBytes)}
             </span>
           </div>
@@ -280,14 +303,14 @@ export function ProxyPanel({
             type="button"
             disabled={proxyDiskBytes <= 0 || proxyGenerating}
             onClick={onClearAllProxies}
-            className="text-red-300 hover:text-red-200 disabled:opacity-40 cursor-pointer"
+            className="text-red-300 hover:text-red-200 disabled:text-amber-100/40 cursor-pointer disabled:cursor-not-allowed"
           >
             پاک‌سازی همه پروکسی‌ها
           </button>
         </div>
 
-        <div className="p-2 rounded bg-[#141822] border border-white/[0.05] space-y-1">
-          <div className="flex items-center justify-between text-slate-300">
+        <div className="p-2 rounded bg-[#1A1310] border border-amber-200/[0.08] space-y-1">
+          <div className="flex items-center justify-between text-amber-100/75">
             <span className="inline-flex items-center gap-1">
               <Cpu className="w-3 h-3 text-amber-400" />
               وضعیت رم دستگاه
@@ -309,7 +332,7 @@ export function ProxyPanel({
                 : "پایدار"}
             </span>
           </div>
-          <div className="text-slate-400 leading-4">
+          <div className="text-amber-100/55 leading-4">
             دیکودر فعال (Lazy): {activeDecoderCount}/{mem.recommendedMaxDecoders}
           </div>
         </div>

@@ -1,40 +1,319 @@
 import type { ChannelModeId } from "../types/editor";
 
-// Procedural dual-cam YouTube demo reel covering football plus comedy/challenge styles
-// so users can preview pacing, speed ramping, facecam, and overlays immediately.
+// Scenic alpine forest & mountain demo reel used when no user video is loaded.
+// Renders cleanly in both horizontal (16:9) and vertical (9:16) frames without
+// forcing a football/YouTube channel aesthetic or cartoon facecam overlay.
 
 export const DEMO_DURATION = 60;
+
+const NATURE_BACKDROP_SRC = "/assets/nature-backdrop.jpg";
+
+let _natureImg: HTMLImageElement | null = null;
+let _natureImgLoaded = false;
+let _natureImgFailed = false;
+const _natureReadyListeners = new Set<() => void>();
+
+export function subscribeNatureBackdropReady(listener: () => void): () => void {
+  if (_natureImgLoaded) {
+    listener();
+    return () => {};
+  }
+  _natureReadyListeners.add(listener);
+  // Start loading eagerly if running in a browser
+  getNatureBackdropImage();
+  return () => {
+    _natureReadyListeners.delete(listener);
+  };
+}
+
+function getNatureBackdropImage(): HTMLImageElement | null {
+  if (typeof Image === "undefined") return null;
+  if (_natureImgFailed) return null;
+  if (!_natureImg) {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.decoding = "async";
+    img.onload = () => {
+      _natureImgLoaded = true;
+      for (const cb of _natureReadyListeners) {
+        try {
+          cb();
+        } catch {
+          // ignore listener error
+        }
+      }
+      _natureReadyListeners.clear();
+    };
+    img.onerror = () => {
+      _natureImgFailed = true;
+      _natureReadyListeners.clear();
+    };
+    img.src = NATURE_BACKDROP_SRC;
+    _natureImg = img;
+  }
+  return _natureImgLoaded && _natureImg.naturalWidth > 0 ? _natureImg : null;
+}
+
+function drawImageCoverWithDrift(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  width: number,
+  height: number,
+  time: number
+) {
+  const iw = img.naturalWidth;
+  const ih = img.naturalHeight;
+  if (iw <= 0 || ih <= 0) return;
+
+  // Gentle breathing Ken Burns zoom & horizontal pan so the demo feels alive
+  const scaleBoost = 1.04 + Math.sin(time * 0.22) * 0.025;
+  const baseScale = Math.max(width / iw, height / ih) * scaleBoost;
+  const dw = iw * baseScale;
+  const dh = ih * baseScale;
+  const maxPanX = Math.max(0, (dw - width) * 0.4);
+  const panX = Math.sin(time * 0.14) * maxPanX;
+  const dx = (width - dw) / 2 + panX;
+  const dy = (height - dh) / 2;
+
+  ctx.drawImage(img, dx, dy, dw, dh);
+}
+
+/**
+ * Pure Canvas 2D fallback of a misty pine forest & snow-dusted mountain sunrise.
+ * Ensures instant offline / first-frame rendering before the photo finishes loading.
+ */
+function drawProceduralNatureScene(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number
+) {
+  const drift = Math.sin(time * 0.2) * (width * 0.015);
+
+  // Warm golden-hour alpine sky
+  const sky = ctx.createLinearGradient(0, 0, 0, height * 0.68);
+  sky.addColorStop(0, "#1E2D3B");
+  sky.addColorStop(0.32, "#4B5C66");
+  sky.addColorStop(0.65, "#C98D5B");
+  sky.addColorStop(1, "#F5D099");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, width, height);
+
+  // Soft glowing sunrise disk behind central peaks
+  const sunX = width * 0.5 + drift * 0.3;
+  const sunY = height * 0.42;
+  const sunGlow = ctx.createRadialGradient(sunX, sunY, width * 0.01, sunX, sunY, Math.max(width, height) * 0.42);
+  sunGlow.addColorStop(0, "rgba(255, 240, 200, 0.92)");
+  sunGlow.addColorStop(0.28, "rgba(245, 178, 92, 0.38)");
+  sunGlow.addColorStop(1, "rgba(245, 178, 92, 0)");
+  ctx.fillStyle = sunGlow;
+  ctx.fillRect(0, 0, width, height);
+
+  // Distant mountain range
+  const drawRidge = (
+    points: Array<[number, number]>,
+    fill: string,
+    offsetX: number
+  ) => {
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(-40, height);
+    for (const [px, py] of points) {
+      ctx.lineTo(width * px + offsetX, height * py);
+    }
+    ctx.lineTo(width + 40, height);
+    ctx.closePath();
+    ctx.fill();
+  };
+
+  drawRidge(
+    [
+      [0, 0.56], [0.14, 0.44], [0.28, 0.49], [0.43, 0.33],
+      [0.54, 0.41], [0.66, 0.31], [0.81, 0.45], [0.92, 0.39], [1, 0.52],
+    ],
+    "#3B4954",
+    drift * 0.35
+  );
+
+  // Mist band
+  const mist = ctx.createLinearGradient(0, height * 0.46, 0, height * 0.72);
+  mist.addColorStop(0, "rgba(250, 232, 204, 0)");
+  mist.addColorStop(0.5, "rgba(242, 224, 198, 0.28)");
+  mist.addColorStop(1, "rgba(242, 224, 198, 0)");
+  ctx.fillStyle = mist;
+  ctx.fillRect(0, height * 0.45, width, height * 0.3);
+
+  // Midground forested hills
+  drawRidge(
+    [
+      [0, 0.64], [0.18, 0.54], [0.36, 0.62], [0.55, 0.56],
+      [0.74, 0.63], [0.9, 0.55], [1, 0.61],
+    ],
+    "#1E352B",
+    drift * 0.65
+  );
+
+  // Calm reflective lake basin
+  const lakeGrad = ctx.createLinearGradient(0, height * 0.65, 0, height);
+  lakeGrad.addColorStop(0, "#35555B");
+  lakeGrad.addColorStop(0.45, "#1E3A3C");
+  lakeGrad.addColorStop(1, "#0F201E");
+  ctx.fillStyle = lakeGrad;
+  ctx.fillRect(0, height * 0.65, width, height * 0.35);
+
+  // Subtle lake shimmer
+  ctx.save();
+  ctx.fillStyle = "rgba(253, 224, 165, 0.14)";
+  for (let i = 0; i < 6; i++) {
+    const ry = height * (0.68 + i * 0.042);
+    const rw = width * (0.28 - i * 0.03) + Math.sin(time * 1.4 + i) * 14;
+    ctx.beginPath();
+    ctx.roundRect(width / 2 - rw / 2, ry, Math.max(20, rw), 2.5, 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Foreground evergreen pine silhouettes framing left & right edges
+  ctx.fillStyle = "#0B1914";
+  const drawPine = (cx: number, baseY: number, treeH: number, treeW: number) => {
+    for (let layer = 0; layer < 4; layer++) {
+      const ly = baseY - layer * (treeH * 0.22);
+      const lw = treeW * (1 - layer * 0.18);
+      ctx.beginPath();
+      ctx.moveTo(cx, ly - treeH * 0.38);
+      ctx.lineTo(cx - lw / 2, ly);
+      ctx.lineTo(cx + lw / 2, ly);
+      ctx.closePath();
+      ctx.fill();
+    }
+  };
+  const unit = Math.min(width, height);
+  drawPine(width * 0.06, height * 0.99, unit * 0.52, unit * 0.24);
+  drawPine(width * 0.14, height * 1.02, unit * 0.38, unit * 0.18);
+  drawPine(width * 0.93, height * 0.98, unit * 0.55, unit * 0.25);
+  drawPine(width * 0.85, height * 1.02, unit * 0.36, unit * 0.17);
+}
+
+function drawNatureBackdropWithOverlay(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+  headline?: string,
+  subtitle?: string,
+  accent = "#F59E0B"
+) {
+  const img = getNatureBackdropImage();
+  if (img) {
+    drawImageCoverWithDrift(ctx, img, width, height, time);
+  } else {
+    drawProceduralNatureScene(ctx, width, height, time);
+  }
+
+  // Gentle vignette so subtitles/overlays remain legible on top of bright sky/peaks
+  const vignette = ctx.createRadialGradient(
+    width / 2,
+    height * 0.48,
+    Math.min(width, height) * 0.22,
+    width / 2,
+    height * 0.5,
+    Math.max(width, height) * 0.72
+  );
+  vignette.addColorStop(0, "rgba(10, 8, 7, 0.04)");
+  vignette.addColorStop(1, "rgba(8, 6, 5, 0.48)");
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, width, height);
+
+  // Bottom warm dark scrim for clean subtitle legibility without cluttering the peaks or center Play button
+  const bottomScrim = ctx.createLinearGradient(0, height * 0.58, 0, height);
+  bottomScrim.addColorStop(0, "rgba(8, 6, 5, 0)");
+  bottomScrim.addColorStop(0.48, "rgba(8, 6, 5, 0.36)");
+  bottomScrim.addColorStop(1, "rgba(8, 6, 5, 0.78)");
+  ctx.fillStyle = bottomScrim;
+  ctx.fillRect(0, height * 0.58, width, height * 0.42);
+
+  if (headline) {
+    const isPortrait = height > width;
+    const minSide = Math.min(width, height);
+    const titleSize = Math.max(14, Math.round(minSide * (isPortrait ? 0.058 : 0.052)));
+    const subSize = Math.max(11, Math.round(minSide * (isPortrait ? 0.032 : 0.026)));
+    const titleY = isPortrait ? height * 0.79 : height * 0.78;
+    const subY = isPortrait ? height * 0.845 : height * 0.86;
+
+    ctx.save();
+    ctx.direction = "rtl";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#FBF4ED";
+    ctx.font = `800 ${titleSize}px "Vazirmatn", sans-serif`;
+    ctx.shadowColor = "rgba(0,0,0,0.85)";
+    ctx.shadowBlur = 16;
+    ctx.fillText(headline, width / 2, titleY);
+    if (subtitle) {
+      ctx.fillStyle = accent;
+      ctx.font = `600 ${subSize}px "Vazirmatn", sans-serif`;
+      ctx.shadowBlur = 12;
+      ctx.fillText(subtitle, width / 2, subY);
+    }
+    ctx.restore();
+  }
+}
 
 export function drawDemoSourceFrame(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
   time: number,
-  channelMode: ChannelModeId = "football"
+  channelMode: ChannelModeId = "general"
 ) {
   const t = ((time % DEMO_DURATION) + DEMO_DURATION) % DEMO_DURATION;
   const sceneIndex = Math.floor(t / 15);
   const localT = t - sceneIndex * 15;
+
+  // Scenic nature backdrop for general/everyday/vlog videos (no football, no shouty hype)
+  if (channelMode === "general" || channelMode === "vlog") {
+    const captions =
+      channelMode === "general"
+        ? [
+            "فضای آماده برای ویدیوی تو",
+            "مناسب ویدیوی عمودی و افقی",
+            "سریع، ساده و بدون نیاز به کانال",
+            "ویدیوت رو آپلود کن و شروع کن",
+          ]
+        : [
+            "شروع یک روز آرام در طبیعت",
+            "ثبت لحظات ناب سفر",
+            "نمای نزدیک از کوهستان و جنگل",
+            "جمع‌بندی صمیمی روز",
+          ];
+    drawNatureBackdropWithOverlay(
+      ctx,
+      width,
+      height,
+      t,
+      captions[sceneIndex % 4],
+      "پیش‌نمایش نمونه — برای شروع روی «آپلود» بزن",
+      "#FDE68A"
+    );
+    return;
+  }
 
   if (channelMode !== "football") {
     drawChannelModeDemoScene(ctx, width, height, t, sceneIndex, localT, channelMode);
     return;
   }
 
-  // Football pitch / menu backdrop depending on scene
+  // Football pitch / menu backdrop when the user explicitly selects the football style
   const grad = ctx.createLinearGradient(0, 0, width, height);
   if (sceneIndex === 1) {
-    // Lineup tactics board
     grad.addColorStop(0, "#0F172A");
     grad.addColorStop(0.5, "#1E293B");
     grad.addColorStop(1, "#3F1219");
   } else if (sceneIndex === 2) {
-    // League table broadcast screen
     grad.addColorStop(0, "#180A14");
     grad.addColorStop(0.5, "#2A1220");
     grad.addColorStop(1, "#111827");
   } else {
-    // PES Match Pitch view
     grad.addColorStop(0, "#0B3A26");
     grad.addColorStop(0.5, "#125437");
     grad.addColorStop(1, "#092D1E");
@@ -43,7 +322,6 @@ export function drawDemoSourceFrame(
   ctx.fillRect(0, 0, width, height);
 
   if (sceneIndex === 0 || sceneIndex === 3) {
-    // Pitch stripes & lines
     const stripeCount = 10;
     const sw = width / stripeCount;
     for (let i = 0; i < stripeCount; i++) {
@@ -63,7 +341,6 @@ export function drawDemoSourceFrame(
     ctx.arc(width / 2, height * 0.51, Math.min(width, height) * 0.14, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Animated ball arc (goal celebration feel)
     const bp = (localT % 5) / 5;
     const bx = width * (0.18 + bp * 0.68);
     const by = height * (0.56 - Math.sin(bp * Math.PI) * 0.22);
@@ -75,7 +352,6 @@ export function drawDemoSourceFrame(
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Broadcast Scorebug top-left
     const sbW = Math.round(width * 0.28);
     const sbH = Math.round(height * 0.078);
     ctx.fillStyle = "rgba(9, 11, 16, 0.88)";
@@ -91,7 +367,6 @@ export function drawDemoSourceFrame(
     ctx.font = `700 ${Math.round(sbH * 0.44)}px "JetBrains Mono", monospace`;
     ctx.fillText(sceneIndex === 3 ? "MUN 3 - 2 RIV" : "MUN 2 - 1 RIV", width * 0.055, height * 0.04 + sbH / 2);
 
-    // Goal highlight text
     ctx.save();
     ctx.direction = "rtl";
     ctx.textAlign = "center";
@@ -108,13 +383,12 @@ export function drawDemoSourceFrame(
     ctx.fillStyle = "rgba(241,245,249,0.85)";
     ctx.font = `500 ${Math.round(Math.min(width, height) * 0.032)}px "Vazirmatn", sans-serif`;
     ctx.fillText(
-      "فیلم نمونه بازی فوتبال — ویدیوی اصلی ۳ ساعته خود را آپلود کنید",
+      "فیلم نمونه بازی فوتبال — ویدیوی اصلی خود را آپلود کنید",
       width / 2,
       height * 0.58
     );
     ctx.restore();
   } else if (sceneIndex === 1) {
-    // Lineup board visual
     ctx.save();
     ctx.direction = "rtl";
     ctx.textAlign = "center";
@@ -139,7 +413,6 @@ export function drawDemoSourceFrame(
       ctx.stroke();
     });
   } else {
-    // League table visual
     ctx.save();
     ctx.direction = "rtl";
     ctx.textAlign = "center";
@@ -180,15 +453,14 @@ function drawChannelModeDemoScene(
   t: number,
   sceneIndex: number,
   localT: number,
-  mode: Exclude<ChannelModeId, "football">
+  mode: Exclude<ChannelModeId, "football" | "general" | "vlog">
 ) {
-  const palettes: Record<Exclude<ChannelModeId, "football">, [string, string, string, string]> = {
+  const palettes: Record<Exclude<ChannelModeId, "football" | "general" | "vlog">, [string, string, string, string]> = {
     boardgame: ["#0C192C", "#162A44", "#09131F", "#38BDF8"],
     eating: ["#2A0F14", "#4A1822", "#14080B", "#FB7185"],
     jokes: ["#1C1333", "#2E1E4F", "#0E0A19", "#A78BFA"],
     shopping: ["#07241D", "#0E3D31", "#051410", "#34D399"],
     dubbing: ["#2A1024", "#3D1734", "#120810", "#F472B6"],
-    vlog: ["#231A09", "#3B2C10", "#110D05", "#FBBF24"],
     reaction: ["#082329", "#0E3B46", "#051418", "#22D3EE"],
     podcast: ["#141530", "#222454", "#0A0B1A", "#818CF8"],
     tech: ["#0A192F", "#122B4E", "#060F1C", "#38BDF8"],
@@ -196,13 +468,12 @@ function drawChannelModeDemoScene(
     cooking: ["#2A1508", "#47240E", "#140A04", "#FB923C"],
   };
 
-  const titles: Record<Exclude<ChannelModeId, "football">, string[]> = {
+  const titles: Record<Exclude<ChannelModeId, "football" | "general" | "vlog">, string[]> = {
     boardgame: ["شروع بازی و چیدن مهره‌ها", "کل‌کل و بلوف سنگین!", "نوبت سرنوشت‌ساز", "برد باورنکردنی!"],
     eating: ["شمارش معکوس ۳، ۲، ۱!", "رقابت پرسرعت خوردن", "لحظه سوتی و جا موندن!", "اعلام برنده چالش"],
-    jokes: ["شروع جوک‌های چرت!", "سکوت معذب‌کننده...", "انفجار خنده دونفره!", "نتیجه نهایی چالش"],
+    jokes: ["شروع جوک‌های چرت!", "سکوت معذب‌کننده...", "انفجار خنده!", "نتیجه نهایی چالش"],
     shopping: ["تعیین بودجه چالش", "گشت‌وگذار سریع در مغازه", "مقایسه فاکتور و قیمت", "برنده بهترین خرید"],
     dubbing: ["صحنه اول فیلم کوتاه", "دیالوگ طنز غیرمنتظره", "اوج صداگذاری دراماتیک", "پشت‌صحنه خنده‌ها"],
-    vlog: ["شروع روز و معرفی", "تایم‌لپس مسیر", "لحظه صمیمی و خنده‌دار", "جمع‌بندی روز"],
     reaction: ["شروع بررسی ویدیو", "شوک و واکنش بزرگ!", "تحلیل و کامنتری طنز", "امتیاز نهایی"],
     podcast: ["سؤال اصلی قسمت", "داستان جذاب", "نکته طلایی گفتگو", "جمع‌بندی نهایی"],
     tech: ["نتیجه تست در شروع", "آنباکس و طراحی", "مقایسه عملکرد", "ارزش خرید نهایی"],
@@ -210,152 +481,62 @@ function drawChannelModeDemoScene(
     cooking: ["نمایش غذای نهایی", "تایم‌لپس آماده‌سازی", "پخت و حرارت", "تست طعم و امتیاز"],
   };
 
-  const [c1, c2, c3, accent] = palettes[mode];
-  const grad = ctx.createLinearGradient(0, 0, width, height);
-  grad.addColorStop(0, c1);
-  grad.addColorStop(0.55, c2);
-  grad.addColorStop(1, c3);
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, width, height);
+  const [, , , accent] = palettes[mode];
+  drawNatureBackdropWithOverlay(
+    ctx,
+    width,
+    height,
+    t,
+    titles[mode][sceneIndex % 4],
+    "ویدیوی نمونه — فایل اصلی خودتان را آپلود کنید",
+    accent
+  );
 
-  // Subtle geometric studio grid/decor
-  ctx.save();
-  ctx.strokeStyle = "rgba(255,255,255,0.06)";
-  ctx.lineWidth = 1.5;
-  const step = Math.round(width / 10);
-  for (let x = step; x < width; x += step) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, height);
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // Animated indicator shape suited to mode
-  const pulse = Math.sin(t * 2.8) * 8;
+  // Keep lightweight mode cue in corner when relevant
   ctx.save();
   if (mode === "eating") {
-    // Live timer pill top-left
     const sec = Math.floor(localT + sceneIndex * 15);
     const label = `00:${String(sec).padStart(2, "0")}`;
-    ctx.fillStyle = "rgba(9,11,16,0.85)";
+    ctx.fillStyle = "rgba(9,11,16,0.75)";
     ctx.beginPath();
-    ctx.roundRect(width * 0.04, height * 0.05, width * 0.2, height * 0.09, 10);
+    ctx.roundRect(width * 0.04, height * 0.05, width * 0.18, height * 0.08, 10);
     ctx.fill();
     ctx.fillStyle = accent;
-    ctx.font = `700 ${Math.round(height * 0.048)}px "JetBrains Mono", monospace`;
+    ctx.font = `700 ${Math.round(height * 0.044)}px "JetBrains Mono", monospace`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(label, width * 0.14, height * 0.095);
-  } else if (mode === "shopping") {
-    // Budget comparison bars
-    const bw1 = width * (0.24 + Math.sin(t * 0.8) * 0.04);
-    const bw2 = width * (0.16 + Math.cos(t * 0.9) * 0.03);
-    ctx.fillStyle = "rgba(255,255,255,0.14)";
-    ctx.beginPath();
-    ctx.roundRect(width * 0.15, height * 0.72, width * 0.3, height * 0.06, 8);
-    ctx.roundRect(width * 0.55, height * 0.72, width * 0.3, height * 0.06, 8);
-    ctx.fill();
-    ctx.fillStyle = accent;
-    ctx.beginPath();
-    ctx.roundRect(width * 0.15, height * 0.72, bw1, height * 0.06, 8);
-    ctx.roundRect(width * 0.55, height * 0.72, bw2, height * 0.06, 8);
-    ctx.fill();
-  } else if (mode === "dubbing") {
-    // Subtle cinema bars & audio waveform
-    const barH = height * 0.08;
-    ctx.fillStyle = "rgba(0,0,0,0.65)";
-    ctx.fillRect(0, 0, width, barH);
-    ctx.fillRect(0, height - barH, width, barH);
-    for (let i = 0; i < 18; i++) {
-      const h = Math.abs(Math.sin(t * 6 + i * 0.65)) * height * 0.09 + 8;
-      ctx.fillStyle = `${accent}AA`;
-      ctx.fillRect(width * 0.25 + i * (width * 0.028), height * 0.72 - h / 2, width * 0.015, h);
-    }
-  } else if (mode === "boardgame") {
-    // Animated dice cards
-    ctx.translate(width * 0.18, height * 0.24 + pulse * 0.4);
-    ctx.rotate(Math.sin(t) * 0.08);
-    ctx.fillStyle = "rgba(255,255,255,0.12)";
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.roundRect(-36, -48, 72, 96, 12);
-    ctx.fill();
-    ctx.stroke();
-  } else {
-    // Comedy spotlight circle
-    const spotlight = ctx.createRadialGradient(width / 2, height * 0.45, 20, width / 2, height * 0.45, width * 0.45 + pulse);
-    spotlight.addColorStop(0, `${accent}33`);
-    spotlight.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = spotlight;
-    ctx.fillRect(0, 0, width, height);
+    ctx.fillText(label, width * 0.13, height * 0.09);
   }
-  ctx.restore();
-
-  // Headline & subtitle
-  ctx.save();
-  ctx.direction = "rtl";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillStyle = "#F8FAFC";
-  ctx.font = `800 ${Math.round(Math.min(width, height) * 0.068)}px "Vazirmatn", sans-serif`;
-  ctx.shadowColor = "rgba(0,0,0,0.6)";
-  ctx.shadowBlur = 16;
-  ctx.fillText(titles[mode][sceneIndex % 4], width / 2, height * 0.44);
-  ctx.shadowColor = "transparent";
-  ctx.fillStyle = accent;
-  ctx.font = `600 ${Math.round(Math.min(width, height) * 0.032)}px "Vazirmatn", sans-serif`;
-  ctx.fillText("ویدیوی نمونه چالش — فایل اصلی خودتان را آپلود کنید", width / 2, height * 0.56);
   ctx.restore();
 }
 
+/**
+ * Serene nature preview tile shown only when the user explicitly enables
+ * the optional second camera (PiP) before uploading a real facecam file.
+ */
 export function drawDemoFacecamFrame(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
   time: number
 ) {
-  const g = ctx.createLinearGradient(0, 0, w, h);
-  g.addColorStop(0, "#1E1B2E");
-  g.addColorStop(1, "#3A1C2A");
-  ctx.fillStyle = g;
+  const img = getNatureBackdropImage();
+  if (img) {
+    drawImageCoverWithDrift(ctx, img, w, h, time + 12);
+  } else {
+    drawProceduralNatureScene(ctx, w, h, time + 12);
+  }
+
+  ctx.fillStyle = "rgba(8, 10, 9, 0.28)";
   ctx.fillRect(0, 0, w, h);
-
-  // Warm studio desk glow
-  const glow = ctx.createRadialGradient(w * 0.5, h * 0.85, 4, w * 0.5, h * 0.85, w * 0.65);
-  glow.addColorStop(0, "rgba(245, 158, 11, 0.32)");
-  glow.addColorStop(1, "rgba(0,0,0,0)");
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, w, h);
-
-  // Two stylized reaction silhouettes (user + friend)
-  const bob1 = Math.sin(time * 3.8) * 3;
-  const bob2 = Math.cos(time * 3.2) * 3;
-  const drawPerson = (cx: number, by: number, shirt: string) => {
-    ctx.fillStyle = shirt;
-    ctx.beginPath();
-    ctx.ellipse(cx, by + h * 0.24, w * 0.19, h * 0.28, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#E2B59A";
-    ctx.beginPath();
-    ctx.arc(cx, by, Math.min(w, h) * 0.17, 0, Math.PI * 2);
-    ctx.fill();
-    // Hair
-    ctx.fillStyle = "#1E293B";
-    ctx.beginPath();
-    ctx.arc(cx, by - Math.min(w, h) * 0.04, Math.min(w, h) * 0.17, Math.PI, 0);
-    ctx.fill();
-  };
-
-  drawPerson(w * 0.34, h * 0.48 + bob1, "#B91C1C");
-  drawPerson(w * 0.67, h * 0.5 + bob2, "#1D4ED8");
 
   ctx.save();
   ctx.direction = "rtl";
   ctx.textAlign = "center";
-  ctx.fillStyle = "rgba(255,255,255,0.88)";
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
   ctx.font = `700 ${Math.max(10, Math.round(h * 0.12))}px "Vazirmatn", sans-serif`;
-  ctx.fillText("فیس‌کم شما و دوستتون", w / 2, h * 0.89);
+  ctx.shadowColor = "rgba(0,0,0,0.7)";
+  ctx.shadowBlur = 8;
+  ctx.fillText("دوربین دوم (اختیاری)", w / 2, h * 0.84);
   ctx.restore();
 }

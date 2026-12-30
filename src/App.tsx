@@ -12,6 +12,7 @@ import {
   Pause,
   Play,
   Redo2,
+  ScanSearch,
   Scissors,
   Smile,
   Sparkles,
@@ -25,6 +26,17 @@ import {
   X,
 } from "lucide-react";
 import { sfxEngine } from "./audio/sfxEngine";
+import {
+  detectSuggestedDeviceProfile,
+  getPreviewCanvasScale,
+  getProfileMeta,
+  isValidPerformanceProfile,
+} from "./utils/deviceProfiles";
+import {
+  buildStyleHintFromBridge,
+  type ActiveStyleBridge,
+} from "./utils/referenceLinks";
+import type { TadvinBinTab } from "./components/tadvinbin/TadvinBinWorkspace";
 import { CapCutTimeline } from "./components/CapCutTimeline";
 import { useAuth } from "./hooks/useAuth";
 import { useOnlineStatus } from "./hooks/useOnlineStatus";
@@ -56,12 +68,26 @@ const ProjectManagerModal = lazy(() =>
     default: m.ProjectManagerModal,
   }))
 );
+const TadvinBinWorkspace = lazy(() =>
+  import("./components/tadvinbin/TadvinBinWorkspace").then((m) => ({
+    default: m.TadvinBinWorkspace,
+  }))
+);
 const SfxCreatorModal = lazy(() =>
   import("./components/SfxCreatorModal").then((m) => ({ default: m.SfxCreatorModal }))
 );
+const StylePickerModal = lazy(() =>
+  import("./components/StylePickerModal").then((m) => ({ default: m.StylePickerModal }))
+);
+const PreUploadModal = lazy(() =>
+  import("./components/PreUploadModal").then((m) => ({ default: m.PreUploadModal }))
+);
+import type { PreUploadChoice } from "./components/PreUploadModal";
+import { StudioPerfProxyBar } from "./components/StudioPerfProxyBar";
+import { PWAUpdateBanner } from "./components/PWAUpdateBanner";
 import { getChannelModeConfig } from "./data/channelModes";
+import { buildAiStyleContextNote, getStyleWorkspaceBlueprint } from "./utils/stylePresets";
 import {
-  createInitialDemoState,
   createInitialStateForMode,
   EFFECT_PRESETS,
   SFX_PRESETS,
@@ -124,11 +150,21 @@ import type {
 } from "./types/editor";
 import { createAevfxClip } from "./utils/aevfxEngine";
 import { postAiJson } from "./utils/aiClient";
+import {
+  buildOfflineAiDirectorPlan,
+  buildOfflineSubtitles,
+  isOfflineOrQuotaError,
+  runOfflineAiEdit,
+} from "./utils/offlineAiEngine";
 import { renderCompositeFrame } from "./utils/canvasRenderer";
 import { loadCloudProject, saveCloudProject } from "./utils/cloudProjects";
+import {
+  mergeMotionGraphicsIntoState,
+  type MotionGraphicsPlan,
+} from "./utils/motionGraphicsPlanner";
 import { buildEditorStateFromShort } from "./utils/shortsPlanner";
 import { applyEditingStylePresetToState } from "./utils/creativeOps";
-import { DEMO_DURATION } from "./utils/demoCanvas";
+import { DEMO_DURATION, subscribeNatureBackdropReady } from "./utils/demoCanvas";
 import type { PresetApplyFlags } from "./components/CreativePresetsPanel";
 import {
   probeExportCapabilities,
@@ -170,11 +206,14 @@ import {
   loadProxyFromOpfs,
   moveProjectToTrash,
   parseProjectBackup,
+  RECOMMENDED_MAX_OPFS_FILE_BYTES,
   renameProjectRecord,
+  requestPersistentStorage,
   restoreProjectFromTrash,
   saveMediaToOpfs,
   saveProjectRecord,
   saveProjectSnapshot,
+  STUDIO_TARGET_QUOTA_BYTES,
   type StorageEstimateInfo,
 } from "./utils/projectStorage";
 import {
@@ -222,25 +261,24 @@ import {
 
 const DEFAULT_PROJECT_ID = "default-remix-project";
 const PERF_PROFILE_KEY = "tadvingar_perf_profile";
-const MAX_OPFS_AUTO_COPY_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB
+const MAX_OPFS_AUTO_COPY_BYTES = RECOMMENDED_MAX_OPFS_FILE_BYTES; // 8 GB per file (30 GB target studio cap)
 
 function getInitialPerfProfile(): PerformanceProfile {
   try {
     const saved = window.localStorage.getItem(PERF_PROFILE_KEY);
-    if (saved === "lite" || saved === "balanced" || saved === "high") return saved;
+    if (isValidPerformanceProfile(saved)) return saved;
   } catch {
     // ignore
   }
-  const isAndroid =
-    typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent || "");
-  return isAndroid ? "balanced" : "high";
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
+  return detectSuggestedDeviceProfile(ua);
 }
 
 function getCanvasSize(
   ratio: AspectRatio,
   profile: PerformanceProfile = "high"
 ): { width: number; height: number } {
-  const scale = profile === "lite" ? 0.5 : profile === "balanced" ? 0.67 : 1;
+  const scale = getPreviewCanvasScale(profile);
   const base =
     ratio === "9:16"
       ? { width: 720, height: 1280 }
@@ -265,7 +303,7 @@ function getNowClock(): string {
 }
 
 type DrawerTab = "segments" | SidebarTab;
-type AiSubTab = "ai" | "shorts" | "retention";
+type AiSubTab = "ai" | "motion" | "shorts" | "retention";
 
 export default function App() {
   const [activeProjectId, setActiveProjectId] = useState<string>(() => {
@@ -282,22 +320,22 @@ export default function App() {
   const [importingVault, setImportingVault] = useState(false);
   const multiMediaInputRef = useRef<HTMLInputElement>(null);
 
-  const [channelMode, setChannelMode] = useState<ChannelModeId>("football");
-  const [projectName, setProjectName] = useState("نجات منچستر — ویدیوی نمونه");
+  const [channelMode, setChannelMode] = useState<ChannelModeId>("general");
+  const [projectName, setProjectName] = useState("ویدیوی جدید — فضای آزاد");
   const [isDemoMode, setIsDemoMode] = useState(true);
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoObjectUrl, setVideoObjectUrl] = useState<string | null>(null);
   const [duration, setDuration] = useState(DEMO_DURATION);
-  const [targetMinutes, setTargetMinutes] = useState(15);
+  const [targetMinutes, setTargetMinutes] = useState(5);
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("16:9");
 
-  // Dual-Camera Facecam state
+  // Dual-Camera Facecam state (disabled by default for everyday/no-face videos)
   const [facecamFile, setFacecamFile] = useState<Blob | null>(null);
   const [facecamObjectUrl, setFacecamObjectUrl] = useState<string | null>(null);
   const [facecamName, setFacecamName] = useState<string | null>(null);
-  const [isDemoFacecam, setIsDemoFacecam] = useState(true);
+  const [isDemoFacecam, setIsDemoFacecam] = useState(false);
   const [facecamConfig, setFacecamConfig] = useState<FacecamConfig>({
-    enabled: true,
+    enabled: false,
     position: "bottom-right",
     shape: "rounded",
     size: 0.24,
@@ -305,11 +343,11 @@ export default function App() {
     mirror: false,
     border: true,
     volume: 1,
-    gameplayVolume: 0.55,
+    gameplayVolume: 0.85,
   });
 
   const [state, setState] = useState<EditorState>(() =>
-    createInitialDemoState(DEMO_DURATION)
+    createInitialStateForMode(DEMO_DURATION, "general")
   );
   const [historyPast, setHistoryPast] = useState<EditorState[]>([]);
   const [historyFuture, setHistoryFuture] = useState<EditorState[]>([]);
@@ -322,7 +360,8 @@ export default function App() {
   const [desktopRailKey, setDesktopRailKey] = useState<string | null>(null);
   const [aiDrawerSubTab, setAiDrawerSubTab] = useState<AiSubTab>("ai");
   const [requestedToolSubTab, setRequestedToolSubTab] = useState<ToolSubTab | null>(null);
-  const [mobileMode, setMobileMode] = useState<"edit" | "ai">("edit");
+  const [mobileMode, setMobileMode] = useState<"edit" | "ai" | "tadvinbin">("edit");
+  const [desktopWorkspaceMode, setDesktopWorkspaceMode] = useState<"editor" | "tadvinbin">("editor");
   const [mobileSheetTab, setMobileSheetTab] = useState<DrawerTab | null>(null);
   const [timelineZoom, setTimelineZoom] = useState(1);
   const [skipDeleted, setSkipDeleted] = useState(true);
@@ -346,6 +385,44 @@ export default function App() {
       return true;
     }
   });
+  const [tadvinBinTab, setTadvinBinTab] = useState<TadvinBinTab>("analyze");
+  const [activeStyleBridge, setActiveStyleBridge] = useState<ActiveStyleBridge | null>(() => {
+    try {
+      const raw = window.localStorage.getItem("tadvingar_active_style_bridge_v1");
+      return raw ? (JSON.parse(raw) as ActiveStyleBridge) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [externalAiPrompt, setExternalAiPrompt] = useState<string | null>(null);
+  const [externalAiPromptNonce, setExternalAiPromptNonce] = useState(0);
+
+  useEffect(() => {
+    try {
+      if (activeStyleBridge) {
+        window.localStorage.setItem(
+          "tadvingar_active_style_bridge_v1",
+          JSON.stringify(activeStyleBridge)
+        );
+      } else {
+        window.localStorage.removeItem("tadvingar_active_style_bridge_v1");
+      }
+    } catch {
+      // ignore quota error
+    }
+  }, [activeStyleBridge]);
+
+  const openTadvinBinMode = useCallback((tab: TadvinBinTab = "analyze") => {
+    setTadvinBinTab(tab);
+    setShowWelcome(false);
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      setMobileMode("tadvinbin");
+    } else {
+      setDesktopWorkspaceMode("tadvinbin");
+    }
+  }, []);
+
+
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudLastSavedAt, setCloudLastSavedAt] = useState<number | null>(null);
@@ -368,9 +445,9 @@ export default function App() {
   const [mobilePreviewHeight, setMobilePreviewHeight] = useState<number>(() => {
     try {
       const saved = Number(window.localStorage.getItem("remix_mobile_preview_h"));
-      return Number.isFinite(saved) && saved >= 140 && saved <= 400 ? saved : 220;
+      return Number.isFinite(saved) && saved >= 120 && saved <= 360 ? saved : 188;
     } catch {
-      return 220;
+      return 188;
     }
   });
   const dockDragRef = useRef<{ mode: "desktop" | "mobile"; startY: number; startSize: number } | null>(null);
@@ -395,6 +472,29 @@ export default function App() {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 3200);
   }, []);
+
+  const handleTadvinBinSendPrompt = useCallback(
+    (prompt: string, bridge?: ActiveStyleBridge) => {
+      if (bridge) setActiveStyleBridge(bridge);
+      setShowWelcome(false);
+      setExternalAiPrompt(prompt);
+      setExternalAiPromptNonce((n) => n + 1);
+      setAiDrawerSubTab("ai");
+      if (typeof window !== "undefined" && window.innerWidth < 1024) {
+        setMobileMode("ai");
+        setMobileSheetTab(null);
+      } else {
+        setDesktopWorkspaceMode("editor");
+        setDesktopDrawerTab("ai");
+      }
+      showToast(
+        bridge
+          ? "پرامپت و مرجع سبک از تدوین‌بین به هوش مصنوعی تدوینگر ارسال شد."
+          : "پرامپت از تدوین‌بین به هوش مصنوعی تدوینگر ارسال شد."
+      );
+    },
+    [showToast]
+  );
 
   // AI Director state
   const [quickPrompt, setQuickPrompt] = useState("");
@@ -449,7 +549,7 @@ export default function App() {
   const [exportProbing, setExportProbing] = useState(false);
   const [exportSettings, setExportSettings] = useState<ExportSettings>({
     format: "mp4",
-    resolution: "720p",
+    resolution: "1080p",
     fps: 30,
     quality: "high",
     includeAudio: true,
@@ -457,7 +557,16 @@ export default function App() {
     mode: "quality",
     targetSizeGb: 4,
     audioBitrateKbps: 160,
+    aiUltraHd: false,
+    opticalFlow: false,
+    opticalFlowLevel: "off",
+    bitrateMode: "vbr",
   });
+  const [stylePickerOpen, setStylePickerOpen] = useState(false);
+  const [preUploadOpen, setPreUploadOpen] = useState(false);
+  const [pendingUploadTarget, setPendingUploadTarget] = useState<"single" | "multi">("single");
+  const [pendingEnterStudioAfterStyle, setPendingEnterStudioAfterStyle] = useState(false);
+  const [editingStyleGoal, setEditingStyleGoal] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportProgressInfo, setExportProgressInfo] =
     useState<ExportProgressInfo | null>(null);
@@ -745,10 +854,10 @@ export default function App() {
           setFacecamObjectUrl(URL.createObjectURL(fcFile));
           setIsDemoFacecam(false);
         } else {
-          setIsDemoFacecam(true);
+          setIsDemoFacecam(false);
         }
       } else {
-        setIsDemoFacecam(record.isDemoFacecam ?? true);
+        setIsDemoFacecam(record.isDemoFacecam ?? false);
       }
       seekToRef.current(0);
       return true;
@@ -890,10 +999,10 @@ export default function App() {
               setFacecamObjectUrl(URL.createObjectURL(fcFile));
               setIsDemoFacecam(false);
             } else if (!cancelled) {
-              setIsDemoFacecam(true);
+              setIsDemoFacecam(false);
             }
           } else {
-            setIsDemoFacecam(record.isDemoFacecam ?? true);
+            setIsDemoFacecam(record.isDemoFacecam ?? false);
           }
         }
       } catch {
@@ -1057,22 +1166,35 @@ export default function App() {
           quotaBytes: caps.storageQuotaBytes ?? prev?.quotaBytes ?? null,
           usageBytes: caps.storageUsageBytes ?? prev?.usageBytes ?? null,
           freeBytes: caps.storageFreeBytes ?? prev?.freeBytes ?? null,
+          isPersisted: prev?.isPersisted ?? false,
+          targetQuotaBytes: prev?.targetQuotaBytes ?? STUDIO_TARGET_QUOTA_BYTES,
         }));
         setExportSettings((prev) => {
           const mp4Ok = caps.webCodecsVideo || caps.mediaRecorderMp4;
           const nextFormat =
             prev.format === "mp4" && !mp4Ok ? "webm" : prev.format;
-          const resMeta = caps.resolutions.find(
-            (r) => r.resolution === prev.resolution
-          );
-          const nextFps =
+          let nextRes = prev.resolution;
+          let resMeta = caps.resolutions.find((r) => r.resolution === nextRes);
+          if (
             nextFormat === "mp4" &&
-            prev.fps === 60 &&
+            nextRes === "8k" &&
             resMeta &&
-            !resMeta.fps60
-              ? 30
-              : prev.fps;
-          return { ...prev, format: nextFormat, fps: nextFps };
+            !resMeta.fps30 &&
+            !resMeta.fps60 &&
+            !resMeta.fps120
+          ) {
+            nextRes = "4k";
+            resMeta = caps.resolutions.find((r) => r.resolution === nextRes);
+          }
+          let nextFps = prev.fps;
+          if (nextFormat === "mp4" && resMeta) {
+            if (nextFps === 120 && !resMeta.fps120) {
+              nextFps = resMeta.fps60 ? 60 : 30;
+            } else if (nextFps === 60 && !resMeta.fps60) {
+              nextFps = 30;
+            }
+          }
+          return { ...prev, format: nextFormat, resolution: nextRes, fps: nextFps };
         });
       })
       .finally(() => {
@@ -1425,8 +1547,14 @@ export default function App() {
       rafId = requestAnimationFrame(tick);
     };
 
+    const unsubBackdrop = subscribeNatureBackdropReady(() => {
+      previewDirtyRef.current = true;
+    });
     rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      unsubBackdrop();
+      cancelAnimationFrame(rafId);
+    };
   }, [aspectRatio, findNextKeptTime, muted, syncFacecamTime]);
 
   // Keyboard shortcuts
@@ -1472,10 +1600,14 @@ export default function App() {
     videoAudioConnectedRef.current = false;
     e.target.value = "";
 
-    // Skip duplicating giant >2 GB files into browser OPFS quota
-    if (file.size > MAX_OPFS_AUTO_COPY_BYTES) {
+    // Skip duplicating giant files beyond safe OPFS auto-copy ceiling or free browser space
+    const safeDynamicCeiling =
+      storageInfo?.freeBytes != null
+        ? Math.min(MAX_OPFS_AUTO_COPY_BYTES, Math.max(512 * 1024 * 1024, storageInfo.freeBytes * 0.75))
+        : MAX_OPFS_AUTO_COPY_BYTES;
+    if (file.size > safeDynamicCeiling) {
       setOversizedSourceNotice(
-        `فایل «${file.name}» بزرگ‌تر از ۲ گیگابایت است (${(file.size / (1024 ** 3)).toFixed(1)} GB). برای جلوگیری از پر شدن حافظه گوشی، بدون کپی اضافه به‌صورت مستقیم خوانده می‌شود — لطفاً فایل اصلی را روی دستگاه نگه دارید.`
+        `فایل «${file.name}» بزرگ‌تر از سقف کپی خودکار (${(safeDynamicCeiling / (1024 ** 3)).toFixed(1)} GB) است (${(file.size / (1024 ** 3)).toFixed(1)} GB). برای جلوگیری از پر شدن حافظه دستگاه، بدون کپی اضافه به‌صورت مستقیم خوانده می‌شود — لطفاً فایل اصلی را روی دستگاه نگه دارید.`
       );
       return;
     }
@@ -1670,6 +1802,11 @@ export default function App() {
     }
     setProjectName(cfg.defaultProjectName);
     setDuration(DEMO_DURATION);
+    setIsDemoFacecam(false);
+    setFacecamConfig((prev) => ({
+      ...prev,
+      enabled: channelMode === "football",
+    }));
     const demo = createInitialStateForMode(DEMO_DURATION, channelMode);
     setState(demo);
     setSelection({ type: "segment", id: demo.segments[0].id });
@@ -1750,7 +1887,14 @@ export default function App() {
   }, [buildCurrentProjectRecord, refreshHomeData, releaseActiveMediaMemory, showToast]);
 
   const handleCreateProject = useCallback(
-    async (opts: { name: string; aspectRatio: AspectRatio; isDemoMode?: boolean }) => {
+    async (opts: {
+      name: string;
+      aspectRatio: AspectRatio;
+      isDemoMode?: boolean;
+      channelMode?: ChannelModeId;
+      targetMinutes?: number;
+      hasFacecam?: boolean;
+    }) => {
       if (!showWelcome) {
         try {
           await saveProjectRecord(buildCurrentProjectRecord());
@@ -1759,12 +1903,25 @@ export default function App() {
         }
       }
       releaseActiveMediaMemory();
+      const targetMode = opts.channelMode || channelModeRef.current;
+      if (opts.channelMode) {
+        setChannelMode(opts.channelMode);
+        channelModeRef.current = opts.channelMode;
+      }
       const fresh = buildFreshProjectRecord({
         name: opts.name,
-        channelMode: channelModeRef.current,
+        channelMode: targetMode,
         aspectRatio: opts.aspectRatio,
         isDemoMode: opts.isDemoMode ?? false,
       });
+      const resolvedMinutes = opts.targetMinutes ?? fresh.targetMinutes;
+      const resolvedHasFacecam = opts.hasFacecam ?? false;
+      fresh.targetMinutes = resolvedMinutes;
+      fresh.isDemoFacecam = false;
+      fresh.facecamConfig = {
+        ...fresh.facecamConfig,
+        enabled: resolvedHasFacecam,
+      };
       await saveProjectRecord(fresh);
       setActiveProjectId(fresh.id);
       activeProjectIdRef.current = fresh.id;
@@ -1775,6 +1932,9 @@ export default function App() {
       }
       setProjectName(fresh.name);
       setAspectRatio(fresh.aspectRatio);
+      setTargetMinutes(resolvedMinutes);
+      setIsDemoFacecam(false);
+      setFacecamConfig(fresh.facecamConfig);
       setDuration(fresh.duration);
       setIsDemoMode(fresh.isDemoMode);
       setMediaRefs({});
@@ -1793,6 +1953,110 @@ export default function App() {
       showToast(`پروژه «${fresh.name}» ساخته شد.`);
     },
     [buildCurrentProjectRecord, refreshHomeData, releaseActiveMediaMemory, seekTo, showToast, showWelcome]
+  );
+
+  const handleConfirmEditingStyle = useCallback(
+    (opts: { mode: ChannelModeId; customGoal: string; openAiAfter: boolean }) => {
+      const bp = getStyleWorkspaceBlueprint(opts.mode);
+      const cfg = getChannelModeConfig(opts.mode);
+      setEditingStyleGoal(opts.customGoal.trim());
+      setChannelMode(opts.mode);
+      channelModeRef.current = opts.mode;
+      setAspectRatio(bp.recommendedAspectRatio);
+      setTargetMinutes(bp.recommendedTargetMinutes);
+      setExportSettings((prev) => ({
+        ...prev,
+        ...bp.recommendedExport,
+      }));
+      if (isDemoMode) {
+        setIsPlaying(false);
+        setProjectName(cfg.defaultProjectName);
+        const nextState = createInitialStateForMode(DEMO_DURATION, opts.mode);
+        setState({
+          ...nextState,
+          segments: nextState.segments.map((seg) => ({
+            ...seg,
+            filter: bp.recommendedFilter,
+          })),
+        });
+        setHistoryPast([]);
+        setHistoryFuture([]);
+        if (nextState.segments[0]) {
+          setSelection({ type: "segment", id: nextState.segments[0].id });
+        }
+        seekTo(0);
+      } else {
+        setState((prev) => ({
+          ...prev,
+          segments: prev.segments.map((seg) =>
+            seg.filter === "none" ? { ...seg, filter: bp.recommendedFilter } : seg
+          ),
+        }));
+      }
+      try {
+        window.localStorage.setItem("tadvingar_style_picked", "1");
+      } catch {
+        // ignore
+      }
+      setStylePickerOpen(false);
+      if (pendingEnterStudioAfterStyle) {
+        setPendingEnterStudioAfterStyle(false);
+        setShowWelcome(false);
+      }
+      if (opts.openAiAfter) {
+        setExternalAiPrompt(
+          opts.customGoal.trim()
+            ? `${bp.starterAiPrompt}\nتوضیح ویژه کاربر: ${opts.customGoal.trim()}`
+            : bp.starterAiPrompt
+        );
+        setExternalAiPromptNonce((n) => n + 1);
+        setAiDrawerSubTab("ai");
+        if (typeof window !== "undefined" && window.innerWidth >= 1024) {
+          setDesktopWorkspaceMode("editor");
+          setDesktopDrawerTab("ai");
+        } else {
+          setMobileMode("ai");
+          setMobileSheetTab(null);
+        }
+      }
+      showToast(`سبک «${cfg.shortName}» اعمال و به هوش مصنوعی متصل شد.`);
+    },
+    [isDemoMode, pendingEnterStudioAfterStyle, seekTo, showToast]
+  );
+
+  const handleOpenPreUpload = useCallback((target: "single" | "multi") => {
+    setPendingUploadTarget(target);
+    setPreUploadOpen(true);
+  }, []);
+
+  const handleConfirmPreUpload = useCallback(
+    (choice: PreUploadChoice) => {
+      setChannelMode(choice.channelMode);
+      channelModeRef.current = choice.channelMode;
+      setAspectRatio(choice.aspectRatio);
+      setTargetMinutes(choice.targetMinutes);
+      setIsDemoFacecam(false);
+      setFacecamConfig((prev) => ({ ...prev, enabled: choice.hasFacecam }));
+      setState((prev) => ({
+        ...prev,
+        segments: prev.segments.map((seg) => ({
+          ...seg,
+          camMode: choice.hasFacecam ? "pip" : "gameplay_full",
+        })),
+      }));
+      try {
+        window.localStorage.setItem("tadvingar_style_picked", "1");
+      } catch {
+        // ignore
+      }
+      setPreUploadOpen(false);
+      if (pendingUploadTarget === "multi") {
+        multiMediaInputRef.current?.click();
+      } else {
+        fileInputRef.current?.click();
+      }
+    },
+    [pendingUploadTarget]
   );
 
   const handleOpenProject = useCallback(
@@ -2067,12 +2331,23 @@ export default function App() {
   );
 
   const handleCreateProjectWithFiles = useCallback(
-    async (files: File[], targetRatio: AspectRatio = "16:9") => {
+    async (
+      files: File[],
+      targetRatio: AspectRatio = "16:9",
+      opts?: {
+        channelMode?: ChannelModeId;
+        targetMinutes?: number;
+        hasFacecam?: boolean;
+      }
+    ) => {
       const firstBase = files[0]?.name.replace(/\.[^/.]+$/, "") || "پروژه جدید";
       await handleCreateProject({
         name: firstBase.slice(0, 32),
         aspectRatio: targetRatio,
         isDemoMode: false,
+        channelMode: opts?.channelMode,
+        targetMinutes: opts?.targetMinutes,
+        hasFacecam: opts?.hasFacecam,
       });
       await handleImportMultipleFiles(files, targetRatio);
     },
@@ -2173,7 +2448,7 @@ export default function App() {
         videoRef.current,
         isDemoMode,
         duration,
-        duration >= 1800 ? 4 : 5
+        duration >= 1800 ? 8 : 10
       );
 
       const data = await postAiJson<{
@@ -2200,6 +2475,12 @@ export default function App() {
           targetMinutes,
           keepPriorities: priorities,
           videoTitle: projectName,
+          styleHint: [
+            buildAiStyleContextNote(channelMode, editingStyleGoal),
+            buildStyleHintFromBridge(activeStyleBridge),
+          ]
+            .filter(Boolean)
+            .join(" | "),
           segments: stateRef.current.segments.map((s) => ({
             start: s.start,
             end: s.end,
@@ -2287,10 +2568,54 @@ export default function App() {
       setMobileMode("edit");
       setMobileSheetTab("segments");
     } catch (err: unknown) {
-      setAiError(err instanceof Error ? err.message : "خطا در اجرای دستور تدوین.");
-      setAiDrawerSubTab("ai");
-      setDesktopDrawerTab("ai");
-      setMobileMode("ai");
+      if (isOfflineOrQuotaError(err)) {
+        const offline = runOfflineAiEdit({
+          prompt: trimmed,
+          duration,
+          channelMode,
+          segments: stateRef.current.segments,
+          existingSfx: stateRef.current.sfxEvents,
+          existingMemes: stateRef.current.memeEvents,
+          existingTexts: stateRef.current.textOverlays,
+          isQuotaFallback: isOnline,
+        });
+        const merged = mergeAiSegmentsRespectingProtected(
+          stateRef.current.segments,
+          offline.segments
+        );
+        commitState({
+          ...stateRef.current,
+          segments: merged,
+          sfxEvents: offline.sfxEvents,
+          memeEvents: offline.memeEvents,
+          textOverlays: offline.textOverlays,
+        });
+        const firstKeep = merged.find((s) => s.keep);
+        if (firstKeep) {
+          setSelection({ type: "segment", id: firstKeep.id });
+          seekTo(firstKeep.start);
+        }
+        setAiHistory((prev) => [
+          {
+            id: `hist-${Date.now()}`,
+            prompt: trimmed,
+            summary: offline.summary,
+            timestamp: getNowClock(),
+          },
+          ...prev.slice(0, 10),
+        ]);
+        setQuickPrompt("");
+        setAiError(null);
+        showToast(offline.summary);
+        setDesktopDrawerTab("segments");
+        setMobileMode("edit");
+        setMobileSheetTab("segments");
+      } else {
+        setAiError(err instanceof Error ? err.message : "خطا در اجرای دستور تدوین.");
+        setAiDrawerSubTab("ai");
+        setDesktopDrawerTab("ai");
+        setMobileMode("ai");
+      }
     } finally {
       setAiLoading(false);
     }
@@ -2412,12 +2737,24 @@ export default function App() {
       }
       setAiDirectorPlan(data);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "خطا در اجرای کارگردان هوشمند.";
-      setAiError(msg);
-      showToast(msg);
-      setAiDrawerSubTab("ai");
-      setDesktopDrawerTab("ai");
-      setMobileMode("ai");
+      if (isOfflineOrQuotaError(err)) {
+        const offlinePlan = buildOfflineAiDirectorPlan({
+          prompt: trimmed,
+          duration,
+          channelMode,
+          segments: stateRef.current.segments,
+        });
+        setAiDirectorPlan(offlinePlan);
+        setAiError(null);
+        showToast("۳ نسخه پیشنهادی با موتور هوشمند محلی (آفلاین · رایگان) آماده شد.");
+      } else {
+        const msg = err instanceof Error ? err.message : "خطا در اجرای کارگردان هوشمند.";
+        setAiError(msg);
+        showToast(msg);
+        setAiDrawerSubTab("ai");
+        setDesktopDrawerTab("ai");
+        setMobileMode("ai");
+      }
     } finally {
       setAiDirectorLoading(false);
     }
@@ -2752,7 +3089,28 @@ export default function App() {
       setSelection({ type: "text", id: newSubs[0].id });
       seekTo(newSubs[0].start);
     } catch (err: unknown) {
-      setSubError(err instanceof Error ? err.message : "خطا در ساخت زیرنویس.");
+      if (isOfflineOrQuotaError(err)) {
+        const offlineSubs = buildOfflineSubtitles({
+          duration: Math.min(duration, 1800),
+          style,
+          topicHint: topicHint || projectName,
+          segments: stateRef.current.segments,
+        });
+        commitState((prev) => ({
+          ...prev,
+          textOverlays: [...prev.textOverlays, ...offlineSubs],
+        }));
+        if (offlineSubs[0]) {
+          setSelection({ type: "text", id: offlineSubs[0].id });
+          seekTo(offlineSubs[0].start);
+        }
+        setSubError(null);
+        showToast(
+          "آفلاین: قالب زیرنویس محلی اضافه شد (تبدیل دقیق گفتار به متن نیازمند اینترنت یا فایل SRT است)."
+        );
+      } else {
+        setSubError(err instanceof Error ? err.message : "خطا در ساخت زیرنویس.");
+      }
     } finally {
       setSubLoading(false);
     }
@@ -3609,102 +3967,6 @@ export default function App() {
     showToast(`«${file.name}» با حذف خودکار پرده سبز به تایم‌لاین اضافه شد.`);
   };
 
-  const handleChromaOverlayFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-
-    const isImage = file.type.startsWith("image/");
-    const id = createSegmentId("broll");
-    const url = URL.createObjectURL(file);
-    let dur = 5;
-    if (!isImage) {
-      brollBlobCacheRef.current.set(id, file);
-      try {
-        dur = await new Promise<number>((resolve) => {
-          const v = document.createElement("video");
-          v.preload = "metadata";
-          v.src = url;
-          const timer = window.setTimeout(() => resolve(5), 4000);
-          v.onloadedmetadata = () => {
-            window.clearTimeout(timer);
-            resolve(Math.max(0.5, Number(v.duration) || 5));
-          };
-          v.onerror = () => {
-            window.clearTimeout(timer);
-            resolve(5);
-          };
-        });
-      } catch {
-        dur = 5;
-      }
-    }
-
-    // Back up to shared Media Vault so green-screen assets stay reusable across projects
-    void handleUploadFilesToVault([file]);
-
-    const savedRef =
-      !isImage && file.size <= MAX_OPFS_AUTO_COPY_BYTES
-        ? await saveMediaToOpfs(file, {
-            id,
-            kind: "broll_video",
-            name: file.name,
-            mimeType: file.type || "video/mp4",
-            sizeBytes: file.size,
-            durationSec: dur,
-          }).catch(() => null)
-        : null;
-
-    if (savedRef) {
-      setMediaRefs((prev) => ({
-        ...prev,
-        brollVideos: [...(prev.brollVideos || []), savedRef],
-      }));
-    }
-
-    const start = Number(Math.max(0, Math.min(duration - 0.8, currentTime)).toFixed(2));
-    const end = Number(Math.min(duration, start + Math.min(isImage ? 4.5 : 8, dur)).toFixed(2));
-    const clip: OverlayVideoClip = {
-      id,
-      trackId: DEFAULT_TRACK_IDS.broll,
-      name: `پرده سبز · ${file.name.replace(/\.[^/.]+$/, "").slice(0, 24)}`,
-      start,
-      end,
-      trimStart: 0,
-      sourceDuration: dur,
-      x: 0.5,
-      y: 0.52,
-      width: 0.44,
-      opacity: 1,
-      volume: isImage ? 0 : 0.75,
-      mediaRefId: savedRef?.id,
-      objectUrl: url,
-      isDemoPattern: false,
-      accentColor: "#10B981",
-      mediaKind: isImage ? "image" : "video",
-      chromaKey: {
-        enabled: true,
-        colorHex: "#00ff00",
-        similarity: 0.3,
-        smoothness: 0.12,
-        spillSuppress: true,
-      },
-      animIn: "elastic_pop",
-      animOut: "vapor_fade",
-      animDuration: 0.35,
-    };
-
-    commitState((prev) => ({
-      ...prev,
-      tracks: ensureTracks(prev.tracks).map((t) =>
-        t.id === DEFAULT_TRACK_IDS.broll ? { ...t, visible: true } : t
-      ),
-      videoOverlayClips: [...(prev.videoOverlayClips || []), clip],
-    }));
-    setSelection({ type: "broll", id });
-    showToast(`«${file.name}» با حذف خودکار پرده سبز به تایم‌لاین اضافه شد.`);
-  };
-
   const handleAddAnimatedOverlay = (kind: AnimatedOverlayKind) => {
     const start = Number(Math.max(0, Math.min(duration - 0.8, currentTime)).toFixed(2));
     const end = Number(Math.min(duration, start + 3).toFixed(2));
@@ -3731,6 +3993,14 @@ export default function App() {
       arrow_pointer: "فلش متحرک",
       highlight_circle: "دایره هایلایت",
       highlight_box: "کادر هایلایت",
+      rain_fall: "ریزش باران",
+      snow_fall: "ریزش برف",
+      crying_tears: "گریه و اشک",
+      wind_gust_fx: "وزش باد و جریان هوا",
+      fireworks_spark: "فشفشه و آتش‌بازی",
+      falling_leaves: "ریزش برگ پاییزی",
+      bubble_float: "حباب‌های شناور",
+      star_twinkle: "درخشش ستاره‌ها",
     };
     const ov: AnimatedOverlayClip = {
       id: createSegmentId("aov"),
@@ -3741,6 +4011,7 @@ export default function App() {
       end,
       opacity: 0.9,
       intensity: 1,
+      speed: 1,
       x: 0.5,
       y: 0.45,
       targetX: 0.5,
@@ -4095,6 +4366,34 @@ export default function App() {
     proxyAbortRef.current?.abort();
   };
 
+  const handleApplyDevicePreset = useCallback(
+    (profile: PerformanceProfile) => {
+      const meta = getProfileMeta(profile);
+      setPerformanceProfile(profile);
+      if (mainProxyUrl) {
+        skipNextMetadataResetRef.current = true;
+      }
+      setProxySettings((prev) => ({
+        ...prev,
+        enabled: true,
+        autoGenerateForLarge: meta.autoRecommendProxyFor8k,
+        resolution: meta.recommendedProxyResolution,
+        quality: meta.recommendedProxyQuality,
+      }));
+      setExportSettings((prev) => ({
+        ...prev,
+        resolution: meta.defaultExportResolution,
+        codec: meta.defaultExportResolution === "8k" ? "hevc" : prev.codec,
+      }));
+      showToast(
+        `حالت «${meta.shortLabel}» فعال شد (پروکسی ${meta.recommendedProxyResolution} · پیش‌نمایش ${Math.round(
+          meta.previewScale * 100
+        )}٪).`
+      );
+    },
+    [mainProxyUrl, showToast]
+  );
+
   const handleDeleteProxy = async (mediaId: string) => {
     const rec = proxyRecords.find((r) => r.mediaId === mediaId);
     if (rec?.proxyOpfsKey) {
@@ -4266,6 +4565,16 @@ export default function App() {
     aiError,
     aiHistory,
     onRunAiEdit: (p: string, prio?: string) => void handleRunAiEdit(p, prio),
+    externalAiPrompt,
+    externalAiPromptNonce,
+    activeStyleBridge,
+    onClearActiveStyleBridge: () => setActiveStyleBridge(null),
+    onOpenTadvinBin: (tab?: "analyze" | "guide" | "references") =>
+      openTadvinBinMode(tab || "analyze"),
+    aspectRatio,
+    fxCount: (state.fxClips || []).length + (state.aevfxClips || []).length,
+    memeCount: state.memeEvents.length,
+    sfxCount: state.sfxEvents.length,
     onUpdateSegment: handleUpdateSegment,
     noiseReduction: facecamConfig.noiseReduction ?? 0,
     onNoiseReductionChange: (v: number) =>
@@ -4425,7 +4734,6 @@ export default function App() {
     onRunAiDirector: (promptText: string) => void handleRunAiDirector(promptText),
     aiDirectorLoading,
     onAddChromaOverlay: () => chromaOverlayInputRef.current?.click(),
-    onAddChromaOverlay: () => chromaOverlayInputRef.current?.click(),
     onExtractAudio: (source: "facecam" | "main") => {
       if (source === "main") {
         void handleExtractAudioFromVideo();
@@ -4546,6 +4854,18 @@ export default function App() {
     segments: state.segments,
     shortsCandidates,
     onShortsCandidatesChange: setShortsCandidates,
+    onApplyMotionGraphics: (plan: MotionGraphicsPlan, mode: "append" | "replace") => {
+      void createSnapshot(
+        mode === "append" ? "قبل از افزودن موشن‌گرافیک AI" : "قبل از جایگزینی موشن‌گرافیک AI",
+        "pre_ai"
+      );
+      commitState((prev) => mergeMotionGraphicsIntoState(prev, plan, mode));
+      showToast(
+        mode === "append"
+          ? `موشن‌گرافیک (${plan.textOverlays.length} تیتر، ${plan.fxClips.length} افکت، ${plan.sfxEvents.length} صدا) اضافه شد.`
+          : `لایه‌های موشن‌گرافیک با طرح جدید جایگزین شدند.`
+      );
+    },
     injectedHookText,
     onClearInjectedHook: () => setInjectedHookText(null),
     onPreviewShortRange: (start: number, _end: number) => {
@@ -4736,7 +5056,7 @@ export default function App() {
       setDesktopDockHeight(next);
     } else {
       // Dragging handle DOWN (positive dy) makes mobile preview taller
-      const next = Math.max(140, Math.min(400, Math.round(drag.startSize + dy)));
+      const next = Math.max(120, Math.min(360, Math.round(drag.startSize + dy)));
       setMobilePreviewHeight(next);
     }
   };
@@ -4758,9 +5078,10 @@ export default function App() {
   const openDesktopRail = (tab: DrawerTab, subTool?: ToolSubTab) => {
     const key = subTool ? `${tab}:${subTool}` : tab;
     if (subTool) setRequestedToolSubTab(subTool);
-    if (tab === "ai" || tab === "shorts" || tab === "retention") {
+    if (tab === "ai" || tab === "motion" || tab === "shorts" || tab === "retention") {
       const isAiOpen =
         desktopDrawerTab === "ai" ||
+        desktopDrawerTab === "motion" ||
         desktopDrawerTab === "shorts" ||
         desktopDrawerTab === "retention";
       if (isAiOpen && !subTool) {
@@ -4820,7 +5141,7 @@ export default function App() {
     onClearTrack: handleClearTrack,
     onToggleSkipDeleted: () => setSkipDeleted((v) => !v),
     onRestoreAllSegments: handleRestoreAllSegments,
-    onUploadMainVideo: () => fileInputRef.current?.click(),
+    onUploadMainVideo: () => handleOpenPreUpload("single"),
     onClearMainVideo: handleClearMainVideo,
     onUpdateTrack: handleUpdateTrack,
     onMoveClip: handleMoveClip,
@@ -4915,12 +5236,14 @@ export default function App() {
 
   const isDesktopAiDrawer =
     desktopDrawerTab === "ai" ||
+    desktopDrawerTab === "motion" ||
     desktopDrawerTab === "shorts" ||
     desktopDrawerTab === "retention";
 
   const drawerTitleMap: Record<DrawerTab, string> = {
     segments: "لیست بخش‌ها",
     ai: "هوش مصنوعی",
+    motion: "موشن‌گرافیک هوشمند",
     shorts: "سازنده شورتز",
     retention: "قلاب و نگه‌داری",
     facecam: "استودیو فیس‌کم",
@@ -4944,7 +5267,7 @@ export default function App() {
   };
 
   return (
-    <div className="h-[100dvh] w-full max-w-[100vw] flex flex-col overflow-hidden bg-[#0B0D11] text-slate-100">
+    <div className="h-[100dvh] w-full max-w-[100vw] flex flex-col overflow-hidden bg-[#0E0B0A] text-[#FBF4ED]">
       {/* Hidden file inputs & dual video sources */}
       <input
         ref={fileInputRef}
@@ -4973,14 +5296,6 @@ export default function App() {
         accept="video/*"
         className="hidden"
         onChange={(e) => void handleBrollFileChange(e)}
-      />
-      <input
-        ref={chromaOverlayInputRef}
-        type="file"
-        accept="video/*,image/*,image/gif"
-        data-testid="chroma-overlay-input"
-        className="hidden"
-        onChange={(e) => void handleChromaOverlayFileChange(e)}
       />
       <input
         ref={chromaOverlayInputRef}
@@ -5035,8 +5350,8 @@ export default function App() {
         sourceDurationLabel={formatCompactClock(duration)}
         aspectRatio={aspectRatio}
         onChangeAspectRatio={setAspectRatio}
-        onUploadClick={() => fileInputRef.current?.click()}
-        onMultiUploadClick={() => multiMediaInputRef.current?.click()}
+        onUploadClick={() => handleOpenPreUpload("single")}
+        onMultiUploadClick={() => handleOpenPreUpload("multi")}
         onClearVideo={handleClearMainVideo}
         onUseDemo={handleUseDemo}
         onSaveProject={handleSaveProject}
@@ -5048,6 +5363,12 @@ export default function App() {
         }}
         onOpenAccount={() => setAccountModalOpen(true)}
         onExportClick={() => setExportOpen(true)}
+        onOpenTadvinBin={() => openTadvinBinMode("analyze")}
+        styleLabel={getChannelModeConfig(channelMode).shortName}
+        onOpenStylePicker={() => {
+          setPendingEnterStudioAfterStyle(false);
+          setStylePickerOpen(true);
+        }}
         savedNotice={savedNotice}
         signedInLabel={
           authState.user
@@ -5057,13 +5378,13 @@ export default function App() {
       />
 
       {/* CapCut / VN Desktop + Mobile Workspace */}
-      <main className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[#07080B]">
+      <main className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[#0B0807]">
         {/* Upper Region: Desktop (Rail + Collapsible Drawer + Hero Monitor) | Mobile (Hero Monitor) */}
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
           {/* Desktop Slim Right CapCut Icon Rail */}
           <aside
             aria-label="ابزارهای سریع"
-            className="hidden lg:flex w-[64px] shrink-0 flex-col items-center py-2.5 gap-1 bg-[#0D0F14] border-l border-white/[0.06] select-none overflow-y-auto"
+            className="hidden lg:flex w-[64px] shrink-0 flex-col items-center py-2.5 gap-1 bg-[#140F0D] border-l border-amber-200/[0.09] select-none overflow-y-auto"
           >
             {(
               [
@@ -5086,11 +5407,14 @@ export default function App() {
                   key={itemKey}
                   type="button"
                   data-testid={`desktop-rail-${itemKey.replace(":", "-")}`}
-                  onClick={() => openDesktopRail(item.id, item.subTool)}
+                  onClick={() => {
+                    setDesktopWorkspaceMode("editor");
+                    openDesktopRail(item.id, item.subTool);
+                  }}
                   className={`w-[52px] h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 text-[10px] font-medium transition-colors cursor-pointer shrink-0 ${
-                    isActive
-                      ? "bg-white/[0.12] text-white"
-                      : "text-slate-400 hover:text-white hover:bg-white/[0.06]"
+                    desktopWorkspaceMode === "editor" && isActive
+                      ? "bg-amber-500/18 text-amber-200 ring-1 ring-amber-400/25"
+                      : "text-amber-100/55 hover:text-[#FBF4ED] hover:bg-amber-100/[0.06]"
                   }`}
                 >
                   <Icon className="w-[18px] h-[18px]" />
@@ -5099,50 +5423,107 @@ export default function App() {
               );
             })}
 
-            <div className="w-8 h-px bg-white/[0.08] my-1.5" />
+            <div className="w-8 h-px bg-amber-200/[0.1] my-1.5" />
 
             <button
               type="button"
               data-testid="desktop-rail-ai"
-              onClick={() => openDesktopRail("ai")}
+              onClick={() => {
+                setDesktopWorkspaceMode("editor");
+                openDesktopRail("ai");
+              }}
               className={`w-[52px] h-[56px] rounded-xl flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors cursor-pointer shrink-0 ${
-                isDesktopAiDrawer
-                  ? "bg-blue-600/25 text-blue-300 ring-1 ring-blue-500/40"
-                  : "text-blue-400 hover:text-blue-300 hover:bg-blue-500/10"
+                desktopWorkspaceMode === "editor" && isDesktopAiDrawer
+                  ? "bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/45"
+                  : "text-amber-400 hover:text-amber-200 hover:bg-amber-500/12"
               }`}
               title="هوش مصنوعی، شورتز و قلاب"
             >
               <Wand2 className="w-[18px] h-[18px]" />
               <span>AI</span>
             </button>
+
+            <button
+              type="button"
+              data-testid="desktop-rail-tadvinbin"
+              onClick={() =>
+                setDesktopWorkspaceMode((m) => (m === "tadvinbin" ? "editor" : "tadvinbin"))
+              }
+              className={`w-[52px] h-[56px] rounded-xl flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors cursor-pointer shrink-0 ${
+                desktopWorkspaceMode === "tadvinbin"
+                  ? "bg-[#D62839] text-white ring-1 ring-rose-300/45"
+                  : "text-rose-300 hover:text-rose-100 hover:bg-rose-500/15"
+              }`}
+              title="تدوین‌بین: تحلیل، لینک‌های مرجع و راهنمای تولید"
+            >
+              <ScanSearch className="w-[18px] h-[18px]" />
+              <span>تدوین‌بین</span>
+            </button>
           </aside>
 
+          {/* Embedded Tadvin-bin Space (Desktop mode OR Mobile mode) */}
+          {(desktopWorkspaceMode === "tadvinbin" || mobileMode === "tadvinbin") && (
+            <div
+              className={`flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden ${
+                desktopWorkspaceMode === "tadvinbin" && mobileMode === "tadvinbin"
+                  ? "flex"
+                  : desktopWorkspaceMode === "tadvinbin"
+                  ? "hidden lg:flex"
+                  : "flex lg:hidden"
+              }`}
+            >
+              <Suspense
+                fallback={
+                  <div className="flex-1 flex items-center justify-center bg-[#0E0B0A] text-[#FBF4ED] text-sm">
+                    در حال بارگذاری تدوین‌بین...
+                  </div>
+                }
+              >
+                <TadvinBinWorkspace
+                  embedded
+                  initialTab={tadvinBinTab}
+                  activeStyleBridge={activeStyleBridge}
+                  onSetActiveStyleBridge={setActiveStyleBridge}
+                  onClose={() => {
+                    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+                      setMobileMode("edit");
+                    } else {
+                      setDesktopWorkspaceMode("editor");
+                    }
+                  }}
+                  onSendPromptToEditor={handleTadvinBinSendPrompt}
+                />
+              </Suspense>
+            </div>
+          )}
+
           {/* Desktop Collapsible Drawer (default CLOSED so hero preview & timeline dominate) */}
-          {desktopDrawerTab && (
+          {desktopDrawerTab && desktopWorkspaceMode === "editor" && (
             <aside
               data-testid="desktop-tool-drawer"
-              className="hidden lg:flex w-[340px] xl:w-[360px] shrink-0 flex-col bg-[#10131A] border-l border-white/[0.06] overflow-hidden"
+              className="hidden lg:flex w-[340px] xl:w-[360px] shrink-0 flex-col bg-[#1A1310] border-l border-amber-200/[0.09] overflow-hidden"
             >
-              <div className="h-10 shrink-0 px-3 flex items-center justify-between border-b border-white/[0.06] bg-[#0D0F14]">
-                <span className="text-[12px] font-bold text-white">
+              <div className="h-10 shrink-0 px-3 flex items-center justify-between border-b border-amber-200/[0.09] bg-[#140F0D]">
+                <span className="text-[12px] font-bold text-[#FBF4ED]">
                   {isDesktopAiDrawer ? "هوش مصنوعی" : drawerTitleMap[desktopDrawerTab]}
                 </span>
                 <button
                   type="button"
                   onClick={() => setDesktopDrawerTab(null)}
                   aria-label="بستن پنل"
-                  className="p-1 text-slate-400 hover:text-white rounded-md hover:bg-white/[0.08] cursor-pointer"
+                  className="p-1 text-amber-100/55 hover:text-[#FBF4ED] rounded-md hover:bg-amber-100/[0.08] cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
               {isDesktopAiDrawer && (
-                <div className="shrink-0 p-2 border-b border-white/[0.06] bg-[#0B0D12]">
-                  <div className="grid grid-cols-3 gap-1 bg-white/[0.04] p-0.5 rounded-lg">
+                <div className="shrink-0 p-2 border-b border-amber-200/[0.09] bg-[#120D0B]">
+                  <div className="grid grid-cols-4 gap-1 bg-amber-100/[0.05] p-0.5 rounded-lg">
                     {(
                       [
                         { id: "ai", label: "ویرایش" },
+                        { id: "motion", label: "موشن" },
                         { id: "shorts", label: "شورتز" },
                         { id: "retention", label: "قلاب" },
                       ] as Array<{ id: AiSubTab; label: string }>
@@ -5150,14 +5531,15 @@ export default function App() {
                       <button
                         key={sub.id}
                         type="button"
+                        data-testid={`desktop-ai-subtab-${sub.id}`}
                         onClick={() => {
                           setAiDrawerSubTab(sub.id);
                           setDesktopDrawerTab(sub.id);
                         }}
                         className={`h-7 text-[11px] font-semibold rounded-md cursor-pointer transition-colors ${
                           desktopDrawerTab === sub.id
-                            ? "bg-blue-600 text-white"
-                            : "text-slate-400 hover:text-white"
+                            ? "bg-amber-500 text-[#140D08] font-bold"
+                            : "text-amber-100/60 hover:text-[#FBF4ED]"
                         }`}
                       >
                         {sub.label}
@@ -5174,7 +5556,7 @@ export default function App() {
                   <LibrarySidebar
                     activeTab={desktopDrawerTab}
                     onChangeTab={(t) => {
-                      if (t === "ai" || t === "shorts" || t === "retention") {
+                      if (t === "ai" || t === "motion" || t === "shorts" || t === "retention") {
                         setAiDrawerSubTab(t);
                       }
                       setDesktopDrawerTab(t);
@@ -5188,7 +5570,47 @@ export default function App() {
           )}
 
           {/* Hero Preview Monitor (Uncluttered CapCut / VN Canvas) */}
-          <section className="flex-1 min-w-0 min-h-0 flex flex-col bg-[#07080B]">
+          <section
+            className={`flex-1 min-w-0 min-h-0 flex-col bg-[#0B0807] ${
+              desktopWorkspaceMode === "tadvinbin" && mobileMode === "tadvinbin"
+                ? "hidden"
+                : desktopWorkspaceMode === "tadvinbin"
+                ? "flex lg:hidden"
+                : mobileMode === "tadvinbin"
+                ? "hidden lg:flex"
+                : "flex"
+            }`}
+          >
+            {/* Upgraded Pro Device Profile & Proxy Control Bar directly above the studio preview */}
+            <StudioPerfProxyBar
+              projectName={projectName}
+              sourceSizeBytes={videoFile?.size ?? 0}
+              sourceDurationSec={duration}
+              sourceWidth={sourceVideoSize?.width}
+              sourceHeight={sourceVideoSize?.height}
+              isDemoMode={isDemoMode}
+              performanceProfile={performanceProfile}
+              onChangePerformanceProfile={setPerformanceProfile}
+              onApplyDevicePreset={handleApplyDevicePreset}
+              proxySettings={proxySettings}
+              proxyRecords={proxyRecords}
+              proxyGenerating={proxyGenerating}
+              proxyDiskBytes={proxyDiskBytes}
+              activeDecoderCount={activeDecoderCount}
+              freeBytes={storageInfo?.freeBytes ?? null}
+              onChangeProxySettings={(patch) => {
+                if (patch.enabled !== undefined && patch.enabled !== proxySettings.enabled && mainProxyUrl) {
+                  skipNextMetadataResetRef.current = true;
+                }
+                setProxySettings((prev) => ({ ...prev, ...patch }));
+              }}
+              onGenerateMainProxy={() => void handleGenerateMainProxy()}
+              onCancelProxy={handleCancelProxy}
+              onDeleteProxy={(id) => void handleDeleteProxy(id)}
+              onClearAllProxies={() => void handleClearAllProxies()}
+              onRelinkOriginal={() => fileInputRef.current?.click()}
+            />
+
             <div
               ref={previewStageRef}
               className="relative shrink-0 lg:flex-1 lg:min-h-0 flex items-center justify-center p-2 sm:p-3 lg:p-5 overflow-hidden"
@@ -5267,13 +5689,13 @@ export default function App() {
             </div>
 
             {/* Slim CapCut Transport Bar */}
-            <div className="h-[42px] shrink-0 px-3 sm:px-5 flex items-center justify-between gap-2 bg-[#090B0E] border-t border-white/[0.06] select-none">
+            <div className="h-[42px] shrink-0 px-3 sm:px-5 flex items-center justify-between gap-2 bg-[#110D0B] border-t border-amber-200/[0.09] select-none">
               <div className="flex items-center gap-1.5 text-[11px] sm:text-[12px] font-mono-num shrink-0">
-                <span className="text-white font-semibold">
+                <span className="text-[#FBF4ED] font-semibold">
                   {formatCompactClock(currentTime)}
                 </span>
-                <span className="text-slate-600">/</span>
-                <span className="text-slate-400">
+                <span className="text-amber-100/30">/</span>
+                <span className="text-amber-100/55">
                   {formatCompactClock(duration)}
                 </span>
               </div>
@@ -5282,7 +5704,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => seekTo(Math.max(0, currentTime - 1))}
-                  className="hidden sm:inline-flex px-1.5 py-0.5 text-[10px] font-mono-num text-slate-400 hover:text-white cursor-pointer"
+                  className="hidden sm:inline-flex px-1.5 py-0.5 text-[10px] font-mono-num text-amber-100/55 hover:text-[#FBF4ED] cursor-pointer"
                   title="۱ ثانیه عقب"
                 >
                   -1s
@@ -5291,7 +5713,7 @@ export default function App() {
                   type="button"
                   onClick={togglePlay}
                   aria-label={isPlaying ? "توقف" : "پخش"}
-                  className="w-8 h-8 rounded-full bg-white hover:bg-slate-200 text-[#07080B] flex items-center justify-center cursor-pointer transition-colors shadow"
+                  className="w-8 h-8 rounded-full bg-[#FBF4ED] hover:bg-amber-200 text-[#120D0A] flex items-center justify-center cursor-pointer transition-colors shadow"
                   title="پخش / توقف (Space)"
                 >
                   {isPlaying ? (
@@ -5303,7 +5725,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => seekTo(Math.min(duration, currentTime + 1))}
-                  className="hidden sm:inline-flex px-1.5 py-0.5 text-[10px] font-mono-num text-slate-400 hover:text-white cursor-pointer"
+                  className="hidden sm:inline-flex px-1.5 py-0.5 text-[10px] font-mono-num text-amber-100/55 hover:text-[#FBF4ED] cursor-pointer"
                   title="۱ ثانیه جلو"
                 >
                   +1s
@@ -5315,10 +5737,10 @@ export default function App() {
                   value={String(playbackSpeed)}
                   onChange={(e) => setPlaybackSpeed(Number(e.target.value))}
                   aria-label="سرعت پخش"
-                  className="hidden sm:inline-block h-7 px-1.5 text-[11px] font-mono-num bg-white/[0.05] hover:bg-white/[0.1] rounded-md text-slate-200 cursor-pointer"
+                  className="hidden sm:inline-block h-7 px-1.5 text-[11px] font-mono-num bg-amber-100/[0.06] hover:bg-amber-100/[0.12] rounded-md text-amber-100 cursor-pointer"
                 >
                   {[0.5, 0.75, 1, 1.25, 1.5, 2].map((sp) => (
-                    <option key={sp} value={String(sp)} className="bg-[#10131A]">
+                    <option key={sp} value={String(sp)} className="bg-[#1A1310]">
                       {sp}x
                     </option>
                   ))}
@@ -5366,32 +5788,34 @@ export default function App() {
               onPointerMove={handleDockDragMove}
               onPointerUp={handleDockDragEnd}
               onPointerCancel={handleDockDragEnd}
-              className="lg:hidden h-2 shrink-0 flex items-center justify-center bg-[#090B0E] cursor-ns-resize touch-none"
+              className="lg:hidden h-2 shrink-0 flex items-center justify-center bg-[#110D0B] cursor-ns-resize touch-none"
             >
-              <div className="w-9 h-0.5 rounded-full bg-white/20" />
+              <div className="w-9 h-0.5 rounded-full bg-amber-200/30" />
             </div>
 
             {/* Mobile Lower Region: CapCut Timeline (Edit Mode) OR AI Suite (AI Mode) */}
             <div className="lg:hidden flex-1 min-h-0 flex flex-col overflow-hidden">
               {mobileMode === "ai" ? (
-                <div className="flex-1 min-h-0 flex flex-col bg-[#0D0F14] overflow-hidden">
-                  <div className="shrink-0 p-2 border-b border-white/[0.06]">
-                    <div className="grid grid-cols-3 gap-1 bg-white/[0.05] p-0.5 rounded-lg">
+                <div className="flex-1 min-h-0 flex flex-col bg-[#140F0D] overflow-hidden">
+                  <div className="shrink-0 p-2 border-b border-amber-200/[0.09]">
+                    <div className="grid grid-cols-4 gap-1 bg-amber-100/[0.05] p-0.5 rounded-lg">
                       {(
                         [
                           { id: "ai", label: "ویرایش AI" },
-                          { id: "shorts", label: "شورتز ساز" },
-                          { id: "retention", label: "قلاب و ریتم" },
+                          { id: "motion", label: "موشن" },
+                          { id: "shorts", label: "شورتز" },
+                          { id: "retention", label: "قلاب" },
                         ] as Array<{ id: AiSubTab; label: string }>
                       ).map((sub) => (
                         <button
                           key={sub.id}
                           type="button"
+                          data-testid={`mobile-ai-subtab-${sub.id}`}
                           onClick={() => setAiDrawerSubTab(sub.id)}
                           className={`h-8 text-[11px] font-semibold rounded-md cursor-pointer transition-colors ${
                             aiDrawerSubTab === sub.id
-                              ? "bg-blue-600 text-white"
-                              : "text-slate-400 hover:text-white"
+                              ? "bg-amber-500 text-[#140D08] font-bold"
+                              : "text-amber-100/60 hover:text-[#FBF4ED]"
                           }`}
                         >
                           {sub.label}
@@ -5403,7 +5827,7 @@ export default function App() {
                     <LibrarySidebar
                       activeTab={aiDrawerSubTab}
                       onChangeTab={(t) => {
-                        if (t === "ai" || t === "shorts" || t === "retention") {
+                        if (t === "ai" || t === "motion" || t === "shorts" || t === "retention") {
                           setAiDrawerSubTab(t);
                         }
                       }}
@@ -5413,16 +5837,16 @@ export default function App() {
                   </div>
                 </div>
               ) : mobileSheetTab ? (
-                <div className="flex-1 min-h-0 flex flex-col bg-[#0D0F14] overflow-hidden">
-                  <div className="h-9 shrink-0 px-3 flex items-center justify-between border-b border-white/[0.06] bg-[#10131A]">
-                    <span className="text-[12px] font-bold text-white">
+                <div className="flex-1 min-h-0 flex flex-col bg-[#140F0D] overflow-hidden">
+                  <div className="h-9 shrink-0 px-3 flex items-center justify-between border-b border-amber-200/[0.09] bg-[#1A1310]">
+                    <span className="text-[12px] font-bold text-[#FBF4ED]">
                       {drawerTitleMap[mobileSheetTab]}
                     </span>
                     <button
                       type="button"
                       onClick={() => setMobileSheetTab(null)}
                       aria-label="بستن پنل"
-                      className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] text-slate-300 bg-white/[0.07] rounded-md cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] text-amber-100/80 bg-amber-100/[0.08] rounded-md cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                       بستن
@@ -5442,16 +5866,28 @@ export default function App() {
                   </div>
                 </div>
               ) : (
-                <CapCutTimeline {...sharedTimelineProps} />
+                <CapCutTimeline
+                  {...sharedTimelineProps}
+                  timelinePanelHeight={(() => {
+                    const vh = typeof window !== "undefined" ? window.innerHeight : 720;
+                    return Math.max(160, Math.min(480, vh - 208 - mobilePreviewHeight));
+                  })()}
+                  onChangeTimelinePanelHeight={(h) => {
+                    const vh = typeof window !== "undefined" ? window.innerHeight : 720;
+                    setMobilePreviewHeight(Math.max(120, Math.min(360, vh - 208 - h)));
+                  }}
+                  timelinePanelMin={160}
+                  timelinePanelMax={typeof window !== "undefined" ? Math.max(300, window.innerHeight - 328) : 440}
+                />
               )}
 
               {/* CapCut Mobile Horizontal Scrollable Tool Strip */}
               {mobileMode === "edit" && (
-                <div className="h-[54px] shrink-0 flex items-center overflow-x-auto bg-[#0B0D12] border-t border-white/[0.06] px-1 gap-0.5 select-none">
+                <div className="h-[54px] shrink-0 flex items-center overflow-x-auto bg-[#120D0B] border-t border-amber-200/[0.09] px-1 gap-0.5 select-none">
                   <button
                     type="button"
                     onClick={handleSplitSelectedAtPlayhead}
-                    className="min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] text-slate-200 hover:bg-white/[0.06] rounded-lg cursor-pointer shrink-0"
+                    className="min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] text-amber-50/85 hover:bg-amber-100/[0.06] rounded-lg cursor-pointer shrink-0"
                   >
                     <Scissors className="w-4 h-4" />
                     <span>برش</span>
@@ -5459,7 +5895,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => openMobileSheet("tools", "sfx")}
-                    className="min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] text-slate-200 hover:bg-white/[0.06] rounded-lg cursor-pointer shrink-0"
+                    className="min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] text-amber-50/85 hover:bg-amber-100/[0.06] rounded-lg cursor-pointer shrink-0"
                   >
                     <Music2 className="w-4 h-4" />
                     <span>صدا</span>
@@ -5468,7 +5904,7 @@ export default function App() {
                     type="button"
                     onClick={() => openMobileSheet("subtitles")}
                     className={`min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] rounded-lg cursor-pointer shrink-0 ${
-                      mobileSheetTab === "subtitles" ? "text-blue-400 bg-white/[0.06]" : "text-slate-200"
+                      mobileSheetTab === "subtitles" ? "text-amber-300 bg-amber-500/12" : "text-amber-50/85"
                     }`}
                   >
                     <Type className="w-4 h-4" />
@@ -5477,7 +5913,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => openMobileSheet("tools", "meme")}
-                    className="min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] text-slate-200 hover:bg-white/[0.06] rounded-lg cursor-pointer shrink-0"
+                    className="min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] text-amber-50/85 hover:bg-amber-100/[0.06] rounded-lg cursor-pointer shrink-0"
                   >
                     <Smile className="w-4 h-4" />
                     <span>میم</span>
@@ -5486,7 +5922,7 @@ export default function App() {
                     type="button"
                     onClick={() => openMobileSheet("facecam")}
                     className={`min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] rounded-lg cursor-pointer shrink-0 ${
-                      mobileSheetTab === "facecam" ? "text-blue-400 bg-white/[0.06]" : "text-slate-200"
+                      mobileSheetTab === "facecam" ? "text-amber-300 bg-amber-500/12" : "text-amber-50/85"
                     }`}
                   >
                     <Camera className="w-4 h-4" />
@@ -5496,7 +5932,7 @@ export default function App() {
                     type="button"
                     onClick={() => openMobileSheet("tools", "fx")}
                     className={`min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] rounded-lg cursor-pointer shrink-0 ${
-                      mobileSheetTab === "tools" ? "text-blue-400 bg-white/[0.06]" : "text-slate-200"
+                      mobileSheetTab === "tools" ? "text-amber-300 bg-amber-500/12" : "text-amber-50/85"
                     }`}
                   >
                     <Sparkles className="w-4 h-4" />
@@ -5506,7 +5942,7 @@ export default function App() {
                     type="button"
                     onClick={() => openMobileSheet("segments")}
                     className={`min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] rounded-lg cursor-pointer shrink-0 ${
-                      mobileSheetTab === "segments" ? "text-blue-400 bg-white/[0.06]" : "text-slate-200"
+                      mobileSheetTab === "segments" ? "text-amber-300 bg-amber-500/12" : "text-amber-50/85"
                     }`}
                   >
                     <ListChecks className="w-4 h-4" />
@@ -5537,53 +5973,80 @@ export default function App() {
           onPointerMove={handleDockDragMove}
           onPointerUp={handleDockDragEnd}
           onPointerCancel={handleDockDragEnd}
-          className="hidden lg:flex h-2 shrink-0 items-center justify-center bg-[#090B0E] hover:bg-blue-500/20 border-t border-white/[0.07] cursor-ns-resize touch-none transition-colors group"
+          className={`${
+            desktopWorkspaceMode === "tadvinbin" ? "hidden" : "hidden lg:flex"
+          } h-2 shrink-0 items-center justify-center bg-[#110D0B] hover:bg-amber-500/20 border-t border-amber-200/[0.09] cursor-ns-resize touch-none transition-colors group`}
         >
-          <GripHorizontal className="w-4 h-3 text-slate-600 group-hover:text-blue-400" />
+          <GripHorizontal className="w-4 h-3 text-amber-200/40 group-hover:text-amber-300" />
         </div>
 
         {/* Desktop Full-Width Bottom CapCut Filmstrip Timeline */}
         <div
           style={{ height: `${desktopDockHeight}px` }}
           data-testid="desktop-bottom-dock"
-          className="hidden lg:flex w-full flex-col shrink-0 bg-[#090B0E] min-h-0"
+          className={`${
+            desktopWorkspaceMode === "tadvinbin" ? "hidden" : "hidden lg:flex"
+          } w-full flex-col shrink-0 bg-[#110D0B] min-h-0`}
         >
-          <CapCutTimeline {...sharedTimelineProps} />
+          <CapCutTimeline
+            {...sharedTimelineProps}
+            timelinePanelHeight={desktopDockHeight}
+            onChangeTimelinePanelHeight={setDesktopDockHeight}
+            timelinePanelMin={200}
+            timelinePanelMax={540}
+          />
         </div>
       </main>
 
-      {/* CapCut Mobile Bottom 2-Mode Switcher (matches reference screenshot!) */}
+      {/* CapCut Mobile Bottom 3-Mode Switcher: Edit Video | AI | Tadvin-bin */}
       <nav
         aria-label="حالت اصلی ادیتور"
-        className="lg:hidden h-[56px] shrink-0 grid grid-cols-2 bg-[#07080B] border-t border-white/[0.08] p-1.5 gap-1.5 select-none"
+        data-testid="mobile-mode-nav"
+        className="lg:hidden h-[56px] shrink-0 grid grid-cols-3 bg-[#0B0807] border-t border-amber-200/[0.09] p-1.5 gap-1 select-none"
       >
         <button
           type="button"
+          data-testid="mobile-mode-edit"
           onClick={() => {
             setMobileMode("edit");
             setMobileSheetTab(null);
           }}
-          className={`rounded-xl flex items-center justify-center gap-2 text-[13px] font-bold transition-colors cursor-pointer ${
+          className={`rounded-xl flex items-center justify-center gap-1.5 text-[12px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
             mobileMode === "edit"
-              ? "bg-white/[0.1] text-white"
-              : "text-slate-400 hover:text-white"
+              ? "bg-amber-100/[0.12] text-[#FBF4ED]"
+              : "text-amber-100/50 hover:text-[#FBF4ED]"
           }`}
         >
-          <Film className="w-4 h-4" />
+          <Film className="w-4 h-4 shrink-0" />
           <span>ادیت ویدیو</span>
         </button>
 
         <button
           type="button"
+          data-testid="mobile-mode-ai"
           onClick={() => setMobileMode("ai")}
-          className={`relative rounded-xl flex items-center justify-center gap-2 text-[13px] font-bold transition-colors cursor-pointer ${
+          className={`relative rounded-xl flex items-center justify-center gap-1.5 text-[12px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
             mobileMode === "ai"
-              ? "bg-blue-600/25 text-blue-300 ring-1 ring-blue-500/40"
-              : "text-slate-400 hover:text-white"
+              ? "bg-amber-500/22 text-amber-200 ring-1 ring-amber-400/40"
+              : "text-amber-100/50 hover:text-[#FBF4ED]"
           }`}
         >
-          <Wand2 className="w-4 h-4 text-blue-400" />
+          <Wand2 className="w-4 h-4 text-amber-400 shrink-0" />
           <span>هوش مصنوعی</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="mobile-mode-tadvinbin"
+          onClick={() => setMobileMode("tadvinbin")}
+          className={`relative rounded-xl flex items-center justify-center gap-1.5 text-[12px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+            mobileMode === "tadvinbin"
+              ? "bg-[#D62839]/90 text-white ring-1 ring-rose-300/45"
+              : "text-amber-100/50 hover:text-[#FBF4ED]"
+          }`}
+        >
+          <ScanSearch className="w-4 h-4 text-rose-300 shrink-0" />
+          <span>تدوین‌بین</span>
         </button>
       </nav>
 
@@ -5605,7 +6068,18 @@ export default function App() {
                 // ignore
               }
             }
-            setShowWelcome(false);
+            let stylePicked = false;
+            try {
+              stylePicked = window.localStorage.getItem("tadvingar_style_picked") === "1";
+            } catch {
+              stylePicked = false;
+            }
+            if (!stylePicked) {
+              setPendingEnterStudioAfterStyle(true);
+              setStylePickerOpen(true);
+            } else {
+              setShowWelcome(false);
+            }
           }}
           onOpenEditorTool={(tab, subTool) => {
             setShowWelcome(false);
@@ -5616,9 +6090,12 @@ export default function App() {
               setDesktopDrawerTab(tab);
             }
           }}
+          onOpenTadvinBin={(tab) => openTadvinBinMode((tab as TadvinBinTab) || "analyze")}
           onSignIn={() => void authState.signInWithGoogle()}
           onCreateProject={(opts) => void handleCreateProject(opts)}
-          onCreateProjectWithFiles={(files, ratio) => void handleCreateProjectWithFiles(files, ratio)}
+          onCreateProjectWithFiles={(files, ratio, opts) =>
+            void handleCreateProjectWithFiles(files, ratio, opts)
+          }
           onOpenProject={(id) => void handleOpenProject(id)}
           onRenameProject={(id, name) => void handleRenameProject(id, name)}
           onMoveProjectToTrash={(id) => void handleMoveProjectToTrash(id)}
@@ -5633,6 +6110,17 @@ export default function App() {
             void clearAllOpfsProxies()
               .then(() => refreshHomeData())
               .then(() => showToast("کش موقت پروکسی‌ها پاک‌سازی شد (پروژه‌ها و خزانه سالم ماندند)."));
+          }}
+          onRequestPersistentStorage={() => {
+            void requestPersistentStorage().then(async (granted) => {
+              const latest = await estimateDeviceStorage().catch(() => null);
+              if (latest) setStorageInfo(latest);
+              showToast(
+                granted
+                  ? "حافظه پایدار مرورگر فعال شد (ذخیره تا سقف واقعی دیسک آزاد دستگاه)."
+                  : "مرورگر مجوز حافظه پایدار نداد؛ نصب برنامه روی گوشی/دسکتاپ (PWA) معمولاً این محدودیت را افزایش می‌دهد."
+              );
+            });
           }}
         />
       )}
@@ -5681,6 +6169,41 @@ export default function App() {
             onCancelExport={handleCancelExport}
             onExportSrt={() => downloadSrtFile(state.textOverlays, `${projectName}.srt`)}
             subtitlesCount={state.textOverlays.length}
+            performanceProfile={performanceProfile}
+          />
+        )}
+
+        {stylePickerOpen && (
+          <StylePickerModal
+            open={stylePickerOpen}
+            currentMode={channelMode}
+            onClose={() => {
+              setStylePickerOpen(false);
+              if (pendingEnterStudioAfterStyle) {
+                setPendingEnterStudioAfterStyle(false);
+                setShowWelcome(false);
+              }
+            }}
+            onConfirmStyle={handleConfirmEditingStyle}
+          />
+        )}
+
+        {preUploadOpen && (
+          <PreUploadModal
+            open={preUploadOpen}
+            defaultAspectRatio={aspectRatio}
+            defaultMode={channelMode}
+            defaultHasFacecam={facecamConfig.enabled}
+            onClose={() => setPreUploadOpen(false)}
+            onConfirm={handleConfirmPreUpload}
+            onSkipToPicker={() => {
+              setPreUploadOpen(false);
+              if (pendingUploadTarget === "multi") {
+                multiMediaInputRef.current?.click();
+              } else {
+                fileInputRef.current?.click();
+              }
+            }}
           />
         )}
 
@@ -5701,6 +6224,7 @@ export default function App() {
             onAddAudioTrack={() => audioInputRef.current?.click()}
             performanceProfile={performanceProfile}
             onChangePerformanceProfile={setPerformanceProfile}
+            onApplyDevicePreset={handleApplyDevicePreset}
             isOnline={isOnline}
             oversizedSourceNotice={oversizedSourceNotice}
             sourceSizeBytes={videoFile?.size ?? 0}
@@ -5724,9 +6248,22 @@ export default function App() {
             onDeleteProxy={(id) => void handleDeleteProxy(id)}
             onClearAllProxies={() => void handleClearAllProxies()}
             onRelinkOriginal={() => fileInputRef.current?.click()}
+            onRequestPersistentStorage={() => {
+              void requestPersistentStorage().then(async (granted) => {
+                const latest = await estimateDeviceStorage().catch(() => null);
+                if (latest) setStorageInfo(latest);
+                showToast(
+                  granted
+                    ? "حافظه پایدار مرورگر فعال شد (ذخیره تا سقف واقعی دیسک آزاد دستگاه)."
+                    : "مرورگر مجوز حافظه پایدار نداد؛ نصب برنامه (PWA) معمولاً فضای بیشتری آزاد می‌کند."
+                );
+              });
+            }}
           />
         )}
       </Suspense>
+
+      <PWAUpdateBanner />
 
       {!isOnline && (
         <div
@@ -5734,7 +6271,7 @@ export default function App() {
           className="fixed bottom-[66px] lg:bottom-4 left-3 z-40 inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold bg-amber-500 text-[#0B0D11] rounded-lg shadow-lg"
         >
           <WifiOff className="w-3.5 h-3.5" />
-          حالت آفلاین — تغییرات روی دستگاه ذخیره می‌شود
+          حالت آفلاین — موتور هوشمند محلی رایگان فعال است
         </div>
       )}
 
@@ -5784,11 +6321,11 @@ export default function App() {
           onClick={() => setReplaceModalSeg(null)}
         >
           <div
-            className="w-full max-w-sm rounded-xl bg-[#11151E] border border-white/15 p-4 space-y-3"
+            className="w-full max-w-sm rounded-xl bg-[#1A1310] border border-amber-200/15 p-4 space-y-3"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-sm font-bold text-slate-100">جایگزینی عنوان / برچسب بخش</h3>
-            <p className="text-[11px] text-slate-400">
+            <h3 className="text-sm font-bold text-[#FBF4ED]">جایگزینی عنوان / برچسب بخش</h3>
+            <p className="text-[11px] text-amber-100/60">
               نام منبع جدید این بخش را وارد کنید یا برای تغییر تصویر از لایه B-roll استفاده کنید.
             </p>
             <input
@@ -5797,7 +6334,7 @@ export default function App() {
               onChange={(e) =>
                 setReplaceModalSeg((prev) => (prev ? { ...prev, label: e.target.value } : null))
               }
-              className="w-full px-3 py-2 text-xs bg-[#171B24] border border-white/15 rounded-lg text-slate-100"
+              className="w-full px-3 py-2 text-xs bg-[#241B17] border border-amber-200/15 rounded-lg text-[#FBF4ED]"
             />
             <div className="flex items-center justify-end gap-2">
               <button
@@ -5829,10 +6366,12 @@ export default function App() {
         </div>
       )}
 
+
+
       {toastMessage && (
         <div
           role="status"
-          className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg bg-[#1A202C] border border-amber-400/50 text-xs font-medium text-amber-200 shadow-xl whitespace-nowrap"
+          className="fixed top-14 left-1/2 -translate-x-1/2 z-[70] px-4 py-2 rounded-lg bg-[#221914] border border-amber-400/50 text-xs font-medium text-amber-200 shadow-xl whitespace-nowrap"
         >
           {toastMessage}
         </div>

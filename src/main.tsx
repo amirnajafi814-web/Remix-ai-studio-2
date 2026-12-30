@@ -6,12 +6,41 @@ import './index.css';
 
 // Automatically recover once if a cached index.html references an old deploy's JS chunk
 if (typeof window !== 'undefined') {
+  const recoverFromStaleChunk = () => {
+    try {
+      const key = 'tadvingar_chunk_reload';
+      if (window.sessionStorage.getItem(key)) return;
+      window.sessionStorage.setItem(key, '1');
+    } catch {
+      return;
+    }
+    const clearAndReload = async () => {
+      try {
+        if ('serviceWorker' in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map((r) => r.unregister()));
+        }
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+      } catch {
+        // ignore cleanup failures
+      }
+      window.location.reload();
+    };
+    void clearAndReload();
+  };
+
   window.addEventListener('vite:preloadError', (event) => {
     event.preventDefault();
-    const key = 'tadvingar_chunk_reload';
-    if (!sessionStorage.getItem(key)) {
-      sessionStorage.setItem(key, '1');
-      window.location.reload();
+    recoverFromStaleChunk();
+  });
+
+  window.addEventListener('unhandledrejection', (event) => {
+    const msg = String((event.reason && (event.reason.message || event.reason)) || '');
+    if (/Failed to fetch dynamically imported module|Importing a module script failed|ChunkLoadError/i.test(msg)) {
+      recoverFromStaleChunk();
     }
   });
 }
@@ -46,12 +75,66 @@ if (typeof document !== 'undefined') {
 if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
   if (import.meta.env.PROD) {
     try {
-      registerSW({
+      const updateSW = registerSW({
         immediate: true,
+        onNeedRefresh() {
+          window.dispatchEvent(new CustomEvent('tadvingar:sw-update-ready'));
+        },
+        onRegisteredSW(_swUrl, registration) {
+          if (!registration) return;
+          const checkForUpdate = () => {
+            if (navigator.onLine) {
+              void registration.update().catch(() => {});
+            }
+          };
+          // Check immediately, when returning to the app, when coming back online, and every 5 min
+          checkForUpdate();
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') checkForUpdate();
+          });
+          window.addEventListener('online', checkForUpdate);
+          window.setInterval(checkForUpdate, 5 * 60 * 1000);
+        },
         onRegisterError() {
           // Non-fatal in sandboxed preview iframes or restricted browsers.
         },
       });
+
+      (window as unknown as { __tadvingarApplySwUpdate?: () => Promise<void> }).__tadvingarApplySwUpdate =
+        async () => {
+          try {
+            if ('caches' in window) {
+              const keys = await caches.keys();
+              await Promise.all(
+                keys
+                  .filter((k) => !k.includes('studio-local-fonts') && !k.includes('studio-local-sfx'))
+                  .map((k) => caches.delete(k))
+              );
+            }
+            await updateSW(true);
+          } catch {
+            // fallback hard reload
+          }
+          window.location.reload();
+        };
+
+      let reloadingForSw = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (reloadingForSw) return;
+        const hadController = Boolean(window.sessionStorage.getItem('tadvingar_sw_seen'));
+        window.sessionStorage.setItem('tadvingar_sw_seen', '1');
+        if (hadController) {
+          reloadingForSw = true;
+          window.location.reload();
+        }
+      });
+      if (navigator.serviceWorker.controller) {
+        try {
+          window.sessionStorage.setItem('tadvingar_sw_seen', '1');
+        } catch {
+          // ignore
+        }
+      }
     } catch {
       // Never block the app UI if service worker registration is disallowed.
     }

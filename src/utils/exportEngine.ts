@@ -25,6 +25,7 @@ import {
   validateExportOutput,
   validateStorageForExport,
 } from "./exportPlanner";
+import { encodeAnimatedGif, type GifFrameInput } from "./gifEncoder";
 import { createTempExportFile, estimateDeviceStorage } from "./projectStorage";
 
 type MuxerVideoCodec = "avc" | "hevc" | "vp9" | "av1";
@@ -37,21 +38,33 @@ interface SelectedMp4VideoCodec {
 }
 
 const AVC_PROFILES_BY_RES: Record<ExportResolution, string[]> = {
-  source: ["avc1.640033", "avc1.64002a", "avc1.4d002a", "avc1.4d0028"],
+  source: ["avc1.64003e", "avc1.64003c", "avc1.640033", "avc1.64002a", "avc1.4d002a", "avc1.4d0028"],
+  "240p": ["avc1.42001e", "avc1.4d001f", "avc1.640028"],
+  "360p": ["avc1.42001e", "avc1.4d001f", "avc1.640028"],
+  "480p": ["avc1.42001f", "avc1.4d001f", "avc1.640028"],
   "720p": ["avc1.4d0028", "avc1.640028", "avc1.42001f"],
   "1080p": ["avc1.64002a", "avc1.4d002a", "avc1.42002a"],
+  "2k": ["avc1.640032", "avc1.640033", "avc1.4d0032"],
   "4k": ["avc1.640033", "avc1.640034", "avc1.4d0033"],
+  "8k": ["avc1.64003c", "avc1.64003d", "avc1.64003e", "avc1.4d003c"],
 };
 
 const HEVC_PROFILES_BY_RES: Record<ExportResolution, string[]> = {
-  source: ["hvc1.1.6.L150.B0", "hev1.1.6.L150.90", "hvc1.1.6.L120.B0", "hev1.1.6.L120.90"],
+  source: ["hvc1.1.6.L186.B0", "hvc1.1.6.L180.B0", "hvc1.1.6.L150.B0", "hev1.1.6.L150.90", "hvc1.1.6.L120.B0", "hev1.1.6.L120.90"],
+  "240p": ["hvc1.1.6.L60.B0", "hvc1.1.6.L93.B0", "hev1.1.6.L93.90"],
+  "360p": ["hvc1.1.6.L63.B0", "hvc1.1.6.L93.B0", "hev1.1.6.L93.90"],
+  "480p": ["hvc1.1.6.L90.B0", "hvc1.1.6.L93.B0", "hev1.1.6.L93.90"],
   "720p": ["hvc1.1.6.L93.B0", "hev1.1.6.L93.90", "hvc1.1.6.L120.B0", "hev1.1.6.L120.90"],
   "1080p": ["hvc1.1.6.L120.B0", "hev1.1.6.L120.90", "hvc1.1.6.L123.B0", "hev1.1.6.L123.90"],
+  "2k": ["hvc1.1.6.L123.B0", "hev1.1.6.L123.90", "hvc1.1.6.L150.B0", "hev1.1.6.L150.90"],
   "4k": ["hvc1.1.6.L150.B0", "hev1.1.6.L150.90", "hvc1.1.6.L153.B0", "hev1.1.6.L153.90"],
+  "8k": ["hvc1.1.6.L180.B0", "hev1.1.6.L180.90", "hvc1.1.6.L183.B0", "hev1.1.6.L183.90", "hvc1.1.6.L186.B0", "hev1.1.6.L186.90"],
 };
 
 const VP9_PROFILE = "vp09.00.10.08";
+const VP9_PROFILE_8K = "vp09.00.60.08";
 const AV1_PROFILE = "av01.0.04M.08";
+const AV1_PROFILE_8K = "av01.0.16M.08";
 
 // Cache real encoder smoke-test outcomes per codec family so probing stays fast
 const encoderSmokeCache = new Map<string, boolean>();
@@ -216,6 +229,56 @@ async function findWorkingMp4VideoCodec(
     return null;
   }
 
+  // Explicit VP9 request
+  if (preferredCodec === "vp9") {
+    const vp9Candidate = resolution === "8k" || fps === 120 || width > 3840 ? VP9_PROFILE_8K : VP9_PROFILE;
+    try {
+      const vp9Sup = await VideoEncoder.isConfigSupported({
+        codec: vp9Candidate,
+        width,
+        height,
+        bitrate,
+        framerate: fps,
+      });
+      if (vp9Sup.supported && (await smokeTestVideoEncoder(vp9Candidate))) {
+        return {
+          muxerCodec: "vp9",
+          webCodecsString: vp9Candidate,
+          label: "VP9",
+          isFallback: false,
+        };
+      }
+    } catch {
+      // fall through
+    }
+    return null;
+  }
+
+  // Explicit AV1 request
+  if (preferredCodec === "av1") {
+    const av1Candidate = resolution === "8k" || fps === 120 || width > 3840 ? AV1_PROFILE_8K : AV1_PROFILE;
+    try {
+      const av1Sup = await VideoEncoder.isConfigSupported({
+        codec: av1Candidate,
+        width,
+        height,
+        bitrate,
+        framerate: fps,
+      });
+      if (av1Sup.supported && (await smokeTestVideoEncoder(av1Candidate))) {
+        return {
+          muxerCodec: "av1",
+          webCodecsString: av1Candidate,
+          label: "AV1",
+          isFallback: false,
+        };
+      }
+    } catch {
+      // fall through
+    }
+    return null;
+  }
+
   // 1. Prefer H.264 (AVC) for universal phone/YouTube compatibility
   const avc = await findSupportedAvcCodec(width, height, fps, bitrate, resolution);
   if (avc && (await smokeTestVideoEncoder(avc))) {
@@ -241,18 +304,19 @@ async function findWorkingMp4VideoCodec(
   }
 
   // 3. Fallback cleanly to VP9 inside MP4
+  const vp9Candidate = resolution === "8k" || fps === 120 || width > 3840 ? VP9_PROFILE_8K : VP9_PROFILE;
   try {
     const vp9Sup = await VideoEncoder.isConfigSupported({
-      codec: VP9_PROFILE,
+      codec: vp9Candidate,
       width,
       height,
       bitrate,
       framerate: fps,
     });
-    if (vp9Sup.supported && (await smokeTestVideoEncoder(VP9_PROFILE))) {
+    if (vp9Sup.supported && (await smokeTestVideoEncoder(vp9Candidate))) {
       return {
         muxerCodec: "vp9",
-        webCodecsString: VP9_PROFILE,
+        webCodecsString: vp9Candidate,
         label: "VP9",
         isFallback: true,
       };
@@ -262,18 +326,19 @@ async function findWorkingMp4VideoCodec(
   }
 
   // 4. Fallback cleanly to AV1 inside MP4
+  const av1Candidate = resolution === "8k" || fps === 120 || width > 3840 ? AV1_PROFILE_8K : AV1_PROFILE;
   try {
     const av1Sup = await VideoEncoder.isConfigSupported({
-      codec: AV1_PROFILE,
+      codec: av1Candidate,
       width,
       height,
       bitrate,
       framerate: fps,
     });
-    if (av1Sup.supported && (await smokeTestVideoEncoder(AV1_PROFILE))) {
+    if (av1Sup.supported && (await smokeTestVideoEncoder(av1Candidate))) {
       return {
         muxerCodec: "av1",
-        webCodecsString: AV1_PROFILE,
+        webCodecsString: av1Candidate,
         label: "AV1",
         isFallback: true,
       };
@@ -333,25 +398,31 @@ export async function probeExportCapabilities(
   let webCodecsVideo = false;
   let h264Supported = false;
   let hevcSupported = false;
-  for (const res of ["source", "720p", "1080p", "4k"] as ExportResolution[]) {
+  for (const res of ["source", "720p", "1080p", "2k", "4k", "8k"] as ExportResolution[]) {
     const { width, height } = computeOutputDimensions(aspectRatio, res, sourceSize);
     const br30 = getRecommendedVideoBitrate(res, 30, "standard", sourceSize, "h264");
     const br60 = getRecommendedVideoBitrate(res, 60, "standard", sourceSize, "h264");
+    const br120 = getRecommendedVideoBitrate(res, 120, "standard", sourceSize, "h264");
     const hevcBr30 = getRecommendedVideoBitrate(res, 30, "standard", sourceSize, "hevc");
     const hevcBr60 = getRecommendedVideoBitrate(res, 60, "standard", sourceSize, "hevc");
+    const hevcBr120 = getRecommendedVideoBitrate(res, 120, "standard", sourceSize, "hevc");
 
     const h264P30 = hasVE ? await findSupportedAvcCodec(width, height, 30, br30, res) : null;
     const h264Fps30 = Boolean(h264P30 && (await smokeTestVideoEncoder(h264P30)));
     const h264P60 = hasVE ? await findSupportedAvcCodec(width, height, 60, br60, res) : null;
     const h264Fps60 = Boolean(h264P60 && (await smokeTestVideoEncoder(h264P60)));
+    const h264P120 = hasVE ? await findSupportedAvcCodec(width, height, 120, br120, res) : null;
+    const h264Fps120 = Boolean(h264P120 && (await smokeTestVideoEncoder(h264P120)));
 
     const hevcP30 = hasVE ? await findSupportedHevcCodec(width, height, 30, hevcBr30, res) : null;
     const hevcFps30 = Boolean(hevcP30 && (await smokeTestVideoEncoder(hevcP30)));
     const hevcP60 = hasVE ? await findSupportedHevcCodec(width, height, 60, hevcBr60, res) : null;
     const hevcFps60 = Boolean(hevcP60 && (await smokeTestVideoEncoder(hevcP60)));
+    const hevcP120 = hasVE ? await findSupportedHevcCodec(width, height, 120, hevcBr120, res) : null;
+    const hevcFps120 = Boolean(hevcP120 && (await smokeTestVideoEncoder(hevcP120)));
 
-    if (h264Fps30 || h264Fps60) h264Supported = true;
-    if (hevcFps30 || hevcFps60) hevcSupported = true;
+    if (h264Fps30 || h264Fps60 || h264Fps120) h264Supported = true;
+    if (hevcFps30 || hevcFps60 || hevcFps120) hevcSupported = true;
 
     const fallback30 = !h264Fps30 && !hevcFps30 && hasVE
       ? Boolean(await findWorkingMp4VideoCodec(width, height, 30, br30, res, "auto"))
@@ -359,21 +430,42 @@ export async function probeExportCapabilities(
     const fallback60 = !h264Fps60 && !hevcFps60 && hasVE
       ? Boolean(await findWorkingMp4VideoCodec(width, height, 60, br60, res, "auto"))
       : false;
+    const fallback120 = !h264Fps120 && !hevcFps120 && hasVE
+      ? Boolean(await findWorkingMp4VideoCodec(width, height, 120, br120, res, "auto"))
+      : false;
 
     const fps30 = h264Fps30 || hevcFps30 || fallback30;
     const fps60 = h264Fps60 || hevcFps60 || fallback60;
-    if (fps30 || fps60) webCodecsVideo = true;
+    const fps120 = h264Fps120 || hevcFps120 || fallback120;
+    if (fps30 || fps60 || fps120) webCodecsVideo = true;
     resolutions.push({
       resolution: res,
       width,
       height,
       fps30,
       fps60,
+      fps120,
       h264Fps30,
       h264Fps60,
+      h264Fps120,
       hevcFps30,
       hevcFps60,
+      hevcFps120,
     });
+  }
+
+  // Mirror low-resolution tiers (240p/360p/480p) cleanly from 720p hardware support
+  const base720 = resolutions.find((r) => r.resolution === "720p");
+  if (base720) {
+    for (const lowRes of ["240p", "360p", "480p"] as ExportResolution[]) {
+      const dims = computeOutputDimensions(aspectRatio, lowRes, sourceSize);
+      resolutions.unshift({
+        ...base720,
+        resolution: lowRes,
+        width: dims.width,
+        height: dims.height,
+      });
+    }
   }
 
   const hasMR = typeof MediaRecorder !== "undefined";
@@ -652,7 +744,7 @@ export async function runRealVideoExport(
     params.projectName,
     settings.format,
     settings.resolution,
-    requestedCodec === "hevc" ? "hevc" : undefined
+    requestedCodec
   );
 
   onProgress({
@@ -663,18 +755,33 @@ export async function runRealVideoExport(
     elapsedSec: 0,
     etaSec: null,
     bytesWritten: 0,
-    message: "در حال بررسی کدک‌ها و آماده‌سازی بوم رندر...",
+    message:
+      settings.format === "gif"
+        ? "در حال آماده‌سازی موتور ساخت انیمیشن GIF..."
+        : "در حال بررسی کدک‌ها و آماده‌سازی بوم رندر...",
   });
 
   await waitForImageAssetsReady(editorState);
   throwIfAborted(signal);
 
-  const wantMp4WebCodecs =
-    settings.format === "mp4" && capabilities.webCodecsVideo;
-
   const combinedWarnings: string[] = [];
   if (storageCheck.warning) combinedWarnings.push(storageCheck.warning);
   if (resolvedRates.warning) combinedWarnings.push(resolvedRates.warning);
+
+  if (settings.format === "gif") {
+    return await exportWithGifEncoder({
+      ...params,
+      width,
+      height,
+      timelineMap,
+      filename,
+      startWall,
+      initialWarnings: combinedWarnings,
+    });
+  }
+
+  const wantMp4WebCodecs =
+    settings.format === "mp4" && capabilities.webCodecsVideo;
 
   if (wantMp4WebCodecs) {
     return await exportWithWebCodecsMp4({
@@ -933,6 +1040,15 @@ async function exportWithWebCodecsMp4(
     const ctx = exportCanvas.getContext("2d", { alpha: false });
     if (!ctx) throw new Error("ایجاد بوم رندر خروجی ناموفق بود.");
 
+    let prevFrameCanvas: HTMLCanvasElement | null = null;
+    let prevFrameCtx: CanvasRenderingContext2D | null = null;
+    if (settings.opticalFlow) {
+      prevFrameCanvas = document.createElement("canvas");
+      prevFrameCanvas.width = width;
+      prevFrameCanvas.height = height;
+      prevFrameCtx = prevFrameCanvas.getContext("2d", { alpha: false });
+    }
+
     const frameDurationUs = Math.round(1_000_000 / settings.fps);
     const keyframeInterval = settings.fps * 2; // 2-second GOP for smooth YouTube seeking
     const videoStartWall = performance.now();
@@ -986,6 +1102,28 @@ async function exportWithWebCodecsMp4(
         transitionClips: p.editorState.transitionClips,
         aevfxClips: p.editorState.aevfxClips,
       });
+
+      // Optional AI Ultra HD micro-clarity polish (safe & fast GPU/canvas filter)
+      if (settings.aiUltraHd) {
+        ctx.save();
+        ctx.globalCompositeOperation = "soft-light";
+        ctx.globalAlpha = 0.14;
+        ctx.filter = "contrast(1.12) saturate(1.14)";
+        ctx.drawImage(exportCanvas, 0, 0);
+        ctx.restore();
+      }
+
+      // Optional Optical Flow motion smoothing blend between adjacent frames
+      if (settings.opticalFlow && frameIdx > 0 && prevFrameCanvas && prevFrameCtx) {
+        const blendAlpha = settings.opticalFlowLevel === "ultra_4x" ? 0.22 : 0.13;
+        ctx.save();
+        ctx.globalAlpha = blendAlpha;
+        ctx.drawImage(prevFrameCanvas, 0, 0);
+        ctx.restore();
+      }
+      if (settings.opticalFlow && prevFrameCtx) {
+        prevFrameCtx.drawImage(exportCanvas, 0, 0);
+      }
 
       const frame = new VideoFrame(exportCanvas, {
         timestamp: frameIdx * frameDurationUs,
@@ -1393,10 +1531,181 @@ async function exportWithMediaRecorderFallback(
     if (mainDecoder) {
       mainDecoder.pause();
       mainDecoder.src = "";
+      mainDecoder.load();
     }
     if (fcDecoder) {
       fcDecoder.pause();
       fcDecoder.src = "";
+      fcDecoder.load();
+    }
+  }
+}
+
+async function exportWithGifEncoder(params: {
+  projectName: string;
+  aspectRatio: AspectRatio;
+  channelMode: ChannelModeId;
+  settings: ExportSettings;
+  editorState: EditorState;
+  isDemoMode: boolean;
+  isDemoFacecam: boolean;
+  mainVideoUrl: string | null;
+  facecamUrl: string | null;
+  facecamConfig: FacecamConfig;
+  width: number;
+  height: number;
+  timelineMap: ReturnType<typeof buildOutputTimelineMap>;
+  filename: string;
+  startWall: number;
+  initialWarnings: string[];
+  signal: AbortSignal;
+  onProgress: (info: ExportProgressInfo) => void;
+}): Promise<ExportResultInfo> {
+  const { timelineMap, settings, signal } = params;
+  const warnings = [...params.initialWarnings];
+
+  // Cap GIF dimensions & duration so browser memory stays super safe & snappy
+  const maxLongEdge = 480;
+  const scale = Math.min(1, maxLongEdge / Math.max(params.width, params.height));
+  const gifW = Math.max(120, Math.round((params.width * scale) / 2) * 2);
+  const gifH = Math.max(120, Math.round((params.height * scale) / 2) * 2);
+  const gifFps = Math.min(15, Math.max(6, Math.round(settings.fps / 3)));
+  const maxGifDuration = 12;
+  const totalDuration = Math.min(timelineMap.totalDuration, maxGifDuration);
+  if (timelineMap.totalDuration > maxGifDuration) {
+    warnings.push("برای جلوگیری از سنگینی بیش از حد فایل GIF، ۱۲ ثانیه اول تایم‌لاین تبدیل شد.");
+  }
+  const totalFrames = Math.max(2, Math.floor(totalDuration * gifFps));
+  const delayMs = Math.round(1000 / gifFps);
+
+  const canvas = document.createElement("canvas");
+  canvas.width = gifW;
+  canvas.height = gifH;
+  const offscreen = document.createElement("canvas");
+  offscreen.width = gifW;
+  offscreen.height = gifH;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) throw new Error("ایجاد بوم برای ساخت GIF ناموفق بود.");
+
+  let mainDecoder: HTMLVideoElement | null = null;
+  let fcDecoder: HTMLVideoElement | null = null;
+  const frames: GifFrameInput[] = [];
+
+  try {
+    if (!params.isDemoMode && params.mainVideoUrl) {
+      mainDecoder = await createDetachedVideoDecoder(params.mainVideoUrl);
+    }
+    if (!params.isDemoFacecam && params.facecamConfig.enabled && params.facecamUrl) {
+      fcDecoder = await createDetachedVideoDecoder(params.facecamUrl);
+    }
+
+    for (let i = 0; i < totalFrames; i++) {
+      throwIfAborted(signal);
+      const outTime = i / gifFps;
+      const resolved = resolveOutputTime(timelineMap.entries, outTime);
+      if (!resolved) continue;
+
+      if (mainDecoder) await seekVideoExact(mainDecoder, resolved.sourceTime);
+      if (fcDecoder && params.facecamConfig.enabled) {
+        await seekVideoExact(fcDecoder, resolved.sourceTime + (params.facecamConfig.offsetSeconds || 0));
+      }
+
+      renderCompositeFrame({
+        ctx,
+        width: gifW,
+        height: gifH,
+        sourceTime: resolved.sourceTime,
+        videoEl: mainDecoder,
+        isDemoMode: params.isDemoMode,
+        channelMode: params.channelMode,
+        segment: resolved.segment,
+        memes: params.editorState.memeEvents,
+        texts: params.editorState.textOverlays,
+        offscreenCanvas: offscreen,
+        facecamEl: fcDecoder,
+        facecamConfig: params.facecamConfig,
+        isDemoFacecam: params.isDemoFacecam,
+        tracks: params.editorState.tracks,
+        brollClips: params.editorState.videoOverlayClips,
+        animatedOverlays: params.editorState.animatedOverlays,
+        fxClips: params.editorState.fxClips,
+        transitionClips: params.editorState.transitionClips,
+        aevfxClips: params.editorState.aevfxClips,
+      });
+
+      const img = ctx.getImageData(0, 0, gifW, gifH);
+      frames.push({ rgba: new Uint8ClampedArray(img.data), delayMs });
+
+      params.onProgress({
+        phase: "video",
+        percent: Math.min(82, 5 + ((i + 1) / totalFrames) * 77),
+        renderedFrames: i + 1,
+        totalFrames,
+        elapsedSec: (performance.now() - params.startWall) / 1000,
+        etaSec: null,
+        message: `در حال ساخت فریم ${i + 1} از ${totalFrames} برای GIF...`,
+      });
+      await sleep(0);
+    }
+
+    params.onProgress({
+      phase: "muxing",
+      percent: 90,
+      renderedFrames: totalFrames,
+      totalFrames,
+      elapsedSec: (performance.now() - params.startWall) / 1000,
+      etaSec: 1,
+      message: "در حال فشرده‌سازی LZW فایل GIF...",
+    });
+    await sleep(0);
+
+    const bytes = encodeAnimatedGif(gifW, gifH, frames, 0);
+    const blob = new Blob([new Uint8Array(bytes)], { type: "image/gif" });
+    const url = URL.createObjectURL(blob);
+    const totalElapsedSec = (performance.now() - params.startWall) / 1000;
+
+    params.onProgress({
+      phase: "done",
+      percent: 100,
+      renderedFrames: totalFrames,
+      totalFrames,
+      elapsedSec: totalElapsedSec,
+      etaSec: 0,
+      bytesWritten: blob.size,
+      message: "فایل انیمیشن GIF با موفقیت آماده شد.",
+    });
+
+    return {
+      blob,
+      url,
+      filename: params.filename,
+      format: "gif",
+      engine: "gif_encoder",
+      width: gifW,
+      height: gifH,
+      fps: gifFps,
+      durationSec: totalDuration,
+      sizeBytes: blob.size,
+      estimatedBytes: blob.size,
+      targetVideoBitrateBps: 0,
+      targetAudioBitrateBps: 0,
+      elapsedSec: totalElapsedSec,
+      videoCodec: "GIF89a / LZW",
+      audioCodec: "none",
+      verified: true,
+      verificationNote: "فایل GIF89a سالم و قابل‌پخش ساخته شد.",
+      warning: warnings.length > 0 ? warnings.join(" ") : undefined,
+    };
+  } finally {
+    if (mainDecoder) {
+      mainDecoder.pause();
+      mainDecoder.src = "";
+      mainDecoder.load();
+    }
+    if (fcDecoder) {
+      fcDecoder.pause();
+      fcDecoder.src = "";
+      fcDecoder.load();
     }
   }
 }

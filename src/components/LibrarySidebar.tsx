@@ -19,7 +19,10 @@ import {
   Type,
   Upload,
   Wand2,
+  Wifi,
+  WifiOff,
 } from "lucide-react";
+import { useOnlineStatus } from "../hooks/useOnlineStatus";
 import { CHANNEL_MODES, getChannelModeConfig } from "../data/channelModes";
 import {
   ANIMATED_OVERLAY_PRESETS,
@@ -80,14 +83,18 @@ import type {
   ShortsCandidate,
 } from "../types/editor";
 import { AevfxPanel } from "./AevfxPanel";
+import { AiMotionGraphicsPanel } from "./AiMotionGraphicsPanel";
 import { AiShortsPanel } from "./AiShortsPanel";
 import { CreativePresetsPanel, type PresetApplyFlags } from "./CreativePresetsPanel";
 import { FacecamPanel } from "./FacecamPanel";
 import { HookRetentionPanel } from "./HookRetentionPanel";
 import { ProToolsPanel } from "./ProToolsPanel";
 import { SpeedRampEditor } from "./SpeedRampEditor";
+import { AiCoachCard, StyleBridgeBanner } from "./AiCoachCard";
+import type { MotionGraphicsPlan } from "../utils/motionGraphicsPlanner";
+import type { ActiveStyleBridge } from "../utils/referenceLinks";
 
-export type SidebarTab = "ai" | "shorts" | "retention" | "facecam" | "subtitles" | "tools";
+export type SidebarTab = "ai" | "motion" | "shorts" | "retention" | "facecam" | "subtitles" | "tools";
 export type ToolSubTab = "presets" | "pro" | "aevfx" | "fx" | "track" | "speed" | "sfx" | "meme";
 
 interface LibrarySidebarProps {
@@ -237,6 +244,16 @@ interface LibrarySidebarProps {
   onApplyDropFix?: (drop: RetentionDropPoint) => void;
   captureKeyframes?: () => Promise<Array<{ time: number; dataUrl: string }>>;
   onAddChromaOverlay?: () => void;
+  externalAiPrompt?: string | null;
+  externalAiPromptNonce?: number;
+  activeStyleBridge?: ActiveStyleBridge | null;
+  onClearActiveStyleBridge?: () => void;
+  onOpenTadvinBin?: (tab?: "analyze" | "guide" | "references") => void;
+  onApplyMotionGraphics?: (plan: MotionGraphicsPlan, mode: "append" | "replace") => void;
+  aspectRatio?: string;
+  fxCount?: number;
+  memeCount?: number;
+  sfxCount?: number;
 }
 
 const ROLE_LABELS: Record<PhotoAssetRole, string> = {
@@ -261,6 +278,8 @@ export function LibrarySidebar({
   aiError,
   aiHistory,
   onRunAiEdit,
+  externalAiPrompt,
+  externalAiPromptNonce,
   onUpdateSegment,
   onApplySpeedRampAll,
   onApplyFilter,
@@ -357,7 +376,16 @@ export function LibrarySidebar({
   onAddBridgeToTimeline,
   onApplyDropFix,
   captureKeyframes,
+  activeStyleBridge = null,
+  onClearActiveStyleBridge,
+  onOpenTadvinBin,
+  onApplyMotionGraphics,
+  aspectRatio = "16:9",
+  fxCount = 0,
+  memeCount = 0,
+  sfxCount = 0,
 }: LibrarySidebarProps) {
+  const isOnline = useOnlineStatus();
   const modeConfig = getChannelModeConfig(channelMode);
   const [aiText, setAiText] = useState("");
   const [selectedPriorities, setSelectedPriorities] = useState<string[]>(
@@ -434,8 +462,15 @@ export function LibrarySidebar({
     }
   }, [requestedToolSubTab, onClearRequestedSubTab]);
 
+  useEffect(() => {
+    if (externalAiPrompt && externalAiPromptNonce) {
+      setAiText(externalAiPrompt);
+    }
+  }, [externalAiPrompt, externalAiPromptNonce]);
+
   const tabs: Array<{ id: SidebarTab; label: string; icon: typeof Wand2 }> = [
     { id: "ai", label: "هوشمند", icon: Wand2 },
+    { id: "motion", label: "موشن", icon: Sparkles },
     { id: "shorts", label: "شورتز", icon: Scissors },
     { id: "retention", label: "قلاب", icon: Flame },
     { id: "facecam", label: "فیس‌کم", icon: Camera },
@@ -461,12 +496,27 @@ export function LibrarySidebar({
     setAiText("");
   };
 
+  const formatTargetLabel = (m: number) =>
+    m < 1 ? `${Math.round(m * 60)} ثانیه‌ای` : `${m} دقیقه‌ای`;
+
   const handleAutoCondense = () => {
     if (aiLoading) return;
-    const prompt = `این ویدیو (${modeConfig.name}) را برای یوتیوب به یک ویدیوی جذاب حدود ${targetMinutes} دقیقه‌ای خلاصه و ادیت بزن. بیشترین بخش‌هایی که حفظ می‌شوند: ${
-      prioritiesSummary || modeConfig.priorities.map((p) => p.label).join("، ")
-    }. از رمپ سرعت (Speed Ramp) مناسب روی لحظات کلیدی، افکت‌های صوتی جذاب و میم واکنشی استفاده کن و بخش‌های اضافه را طوری حذف کن که کاربر بتواند از تب «حذف‌شده‌ها» برگرداند. اگر برای توضیح موضوع عکسی مفید بود، فقط پیشنهادش را بده و بدون اجازه عکس نساز.`;
+    const isGeneralOrShort = channelMode === "general" || targetMinutes <= 5;
+    const prompt = isGeneralOrShort
+      ? `این ویدیو (${modeConfig.name}) را بدون قالب محدودکننده، بسیار جذاب و پرانرژی حدود ${formatTargetLabel(targetMinutes)} ادیت بزن. در ۳ ثانیه اول قلاب قوی بگذار، سکوت‌ها را ببُر، از موشن‌گرافیک، تیترهای فارسی کوتاه با فونت Lalezar/Sahel، ترنزیشن مدرن و افکت‌های صوتی ضربه‌دار استفاده کن. بخش‌های اضافه را طوری حذف کن که قابل بازگردانی باشند.`
+      : `این ویدیو (${modeConfig.name}) را برای یوتیوب به یک ویدیوی جذاب حدود ${formatTargetLabel(targetMinutes)} خلاصه و ادیت بزن. بیشترین بخش‌هایی که حفظ می‌شوند: ${
+          prioritiesSummary || modeConfig.priorities.map((p) => p.label).join("، ")
+        }. از رمپ سرعت (Speed Ramp) مناسب روی لحظات کلیدی، افکت‌های صوتی جذاب و میم واکنشی استفاده کن و بخش‌های اضافه را طوری حذف کن که کاربر بتواند از تب «حذف‌شده‌ها» برگرداند. اگر برای توضیح موضوع عکسی مفید بود، فقط پیشنهادش را بده و بدون اجازه عکس نساز.`;
     onRunAiEdit(prompt, prioritiesSummary);
+  };
+
+  const handleQuickRandomUnder5 = () => {
+    if (aiLoading) return;
+    const target = Math.min(5, Math.max(0.5, targetMinutes));
+    onChangeChannelMode("general");
+    if (targetMinutes > 5) onChangeTargetMinutes(Math.max(1, Math.min(5, Math.round(duration / 60) || 2)));
+    const prompt = `این یک ویدیوی رندوم و کوتاه (زیر ۵ دقیقه، هدف حدود ${formatTargetLabel(targetMinutes > 5 ? target : targetMinutes)}) بدون مدل ثابت است. بهترین لحظات را نگه دار، سکوت‌ها و بخش‌های اضافه را حذف کن، قلاب تند در ۳ ثانیه اول بگذار، تیترهای کوتاه کینتیک فارسی، زوم ضربه‌ای و ترنزیشن‌های مدرن و افکت صوتی هماهنگ بچین.`;
+    onRunAiEdit(prompt, "قلاب تند، ریتم زیر ۵ دقیقه، موشن‌گرافیک، صداگذاری");
   };
 
   const handleMemeUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -494,7 +544,7 @@ export function LibrarySidebar({
   return (
     <aside className="w-full lg:w-[360px] shrink-0 flex flex-col bg-[#11141B] lg:border-l border-white/[0.07] min-h-0 h-full overflow-hidden">
       {!hideTabs && (
-        <div className="grid grid-cols-6 gap-0.5 p-1.5 border-b border-white/[0.07] shrink-0 bg-[#0D1016]">
+        <div className="grid grid-cols-6 gap-0.5 p-1.5 border-b border-white/[0.07] shrink-0 bg-[#140F0D]">
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -520,6 +570,35 @@ export function LibrarySidebar({
       <div className="flex-1 overflow-y-auto p-4 space-y-5 min-h-0">
         {activeTab === "ai" && (
           <>
+            {/* Transparent AI engine mode indicator (online Gemini vs free unlimited offline local engine) */}
+            <div
+              data-testid="ai-mode-indicator"
+              className={`rounded-xl px-3 py-2 border text-[10.5px] leading-5 flex items-start gap-2 ${
+                isOnline
+                  ? "bg-emerald-500/8 border-emerald-400/25 text-emerald-100/85"
+                  : "bg-amber-500/12 border-amber-400/35 text-amber-100"
+              }`}
+            >
+              {isOnline ? (
+                <Wifi className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-400" />
+              ) : (
+                <WifiOff className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+              )}
+              <span>
+                {isOnline
+                  ? "آنلاین: هوش مصنوعی ابری فعال است (در صورت قطع اینترنت یا پر شدن سهمیه، موتور محلی رایگان و نامحدود خودکار جایگزین می‌شود)."
+                  : "آفلاین: موتور هوشمند محلی (رایگان و نامحدود) فعال است — ویرایش، شورتز، قلاب و موشن‌گرافیک بدون اینترنت کار می‌کنند."}
+              </span>
+            </div>
+
+            {/* Tadvin-bin Live Style Reference Bridge */}
+            <StyleBridgeBanner
+              activeStyleBridge={activeStyleBridge}
+              onClearActiveStyleBridge={onClearActiveStyleBridge}
+              onApplyBridgePrompt={(prompt) => setAiText(prompt)}
+              onOpenTadvinBin={onOpenTadvinBin}
+            />
+
             {/* Channel Video Style Selector */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
@@ -541,7 +620,7 @@ export function LibrarySidebar({
                       className={`px-1.5 py-2 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer truncate ${
                         active
                           ? "bg-amber-500/18 border-amber-500/70 text-amber-200 font-semibold"
-                          : "bg-[#171B24] border-white/[0.07] text-slate-300 hover:border-white/20"
+                          : "bg-[#231A15] border-white/[0.07] text-slate-300 hover:border-white/20"
                       }`}
                       title={mode.tagline}
                     >
@@ -556,13 +635,13 @@ export function LibrarySidebar({
             </div>
 
             {/* AI Eye Contact Card (Direct quick access from AI tab) */}
-            <div className="p-3 rounded-xl bg-gradient-to-l from-cyan-500/12 via-blue-500/10 to-transparent border border-cyan-400/30 space-y-2">
+            <div className="p-3 rounded-xl bg-gradient-to-l from-amber-500/12 via-orange-500/8 to-transparent border border-amber-400/25 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <h3 className="text-xs font-bold text-cyan-200">
+                  <h3 className="text-xs font-bold text-amber-200">
                     تماس چشمی هوشمند (Eye Contact)
                   </h3>
-                  <p className="text-[10px] text-slate-400 mt-0.5 leading-4">
+                  <p className="text-[10px] text-amber-100/60 mt-0.5 leading-4">
                     بهبود محور نگاه و روشنایی چشم‌ها در ویدیوی فیس‌کم برای تعامل بیشتر با مخاطب.
                   </p>
                 </div>
@@ -578,8 +657,8 @@ export function LibrarySidebar({
                   }
                   className={`px-3 py-1.5 rounded-full text-[11px] font-bold cursor-pointer shrink-0 transition-colors ${
                     facecamConfig.eyeContact
-                      ? "bg-cyan-400 text-[#04101A]"
-                      : "bg-white/[0.08] text-slate-200 hover:bg-white/[0.16]"
+                      ? "bg-amber-400 text-[#140D08]"
+                      : "bg-amber-100/[0.08] text-amber-100 hover:bg-amber-100/[0.16]"
                   }`}
                 >
                   {facecamConfig.eyeContact ? "فعال ✓" : "روشن کن"}
@@ -588,8 +667,8 @@ export function LibrarySidebar({
               {facecamConfig.eyeContact && (
                 <div className="space-y-1.5 pt-1">
                   <div className="flex justify-between text-[10px]">
-                    <span className="text-slate-300">شدت تنظیم نگاه</span>
-                    <span className="font-mono-num text-cyan-300">
+                    <span className="text-amber-100/75">شدت تنظیم نگاه</span>
+                    <span className="font-mono-num text-amber-300">
                       {Math.round((facecamConfig.eyeContactStrength ?? 0.65) * 100)}%
                     </span>
                   </div>
@@ -617,20 +696,88 @@ export function LibrarySidebar({
                 </p>
               </div>
 
-              <div className="space-y-1.5">
-                <label className="block text-xs text-slate-300">
-                  مدت ویدیوی خروجی (هدف)
-                </label>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="target-minutes-slider" className="block text-xs text-slate-300">
+                    مدت ویدیوی خروجی (دستی و هوش مصنوعی)
+                  </label>
+                  <div className="flex items-center gap-1">
+                    <input
+                      id="target-minutes-input"
+                      data-testid="target-minutes-input"
+                      type="number"
+                      min={0.5}
+                      max={50}
+                      step={0.5}
+                      value={Math.max(0.5, Math.min(50, Math.round(targetMinutes * 2) / 2))}
+                      onChange={(e) => {
+                        const raw = Number(e.target.value);
+                        if (!Number.isFinite(raw)) return;
+                        onChangeTargetMinutes(Math.max(0.5, Math.min(50, Math.round(raw * 2) / 2)));
+                      }}
+                      aria-label="مدت هدف به دقیقه"
+                      className="w-14 h-6 px-1.5 text-center text-xs font-mono-num font-bold bg-[#231A15] border border-amber-500/40 rounded-md text-amber-300 focus:outline-none focus:border-amber-400"
+                    />
+                    <span className="text-[11px] text-slate-400">دقیقه</span>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <input
+                    id="target-minutes-slider"
+                    data-testid="target-minutes-slider"
+                    type="range"
+                    min={0.5}
+                    max={50}
+                    step={0.5}
+                    value={Math.max(0.5, Math.min(50, Math.round(targetMinutes * 2) / 2))}
+                    onChange={(e) => onChangeTargetMinutes(Number(e.target.value))}
+                    aria-label="نوار انتخاب بازه زمانی ویدیو از نیم تا ۵۰ دقیقه"
+                    className="w-full studio-slider cursor-pointer"
+                  />
+                  <div className="flex items-center justify-between text-[10px] text-slate-500">
+                    <span>۳۰ ثانیه</span>
+                    <span>۵ دقیقه</span>
+                    <span>۵۰ دقیقه</span>
+                  </div>
+                </div>
+
+                {/* Under-5-min Random / Reels / Shorts Presets */}
+                <div className="space-y-1">
+                  <div className="text-[10px] font-semibold text-amber-300/90">
+                    ویدیوهای کوتاه و رندوم (زیر ۵ دقیقه — ریلز / شورتز)
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[0.5, 1, 2, 3, 4, 5].map((m) => (
+                      <button
+                        key={`short-${m}`}
+                        type="button"
+                        data-testid={`target-minutes-preset-${m}`}
+                        onClick={() => onChangeTargetMinutes(m)}
+                        className={`py-1.5 text-[11px] font-semibold rounded-lg border cursor-pointer transition-colors ${
+                          Math.abs(targetMinutes - m) < 0.01
+                            ? "bg-amber-500 text-[#0E0B0A] border-amber-400"
+                            : "bg-[#231A15] border-amber-500/20 text-amber-100 hover:border-amber-400/50"
+                        }`}
+                      >
+                        {m < 1 ? "۳۰ ثانیه" : `${m} دقیقه`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Long-form YouTube Presets */}
                 <div className="grid grid-cols-3 gap-1.5">
-                  {[10, 15, 20].map((m) => (
+                  {[10, 15, 20, 25, 30, 35, 40, 45, 50].map((m) => (
                     <button
                       key={m}
                       type="button"
+                      data-testid={`target-minutes-preset-${m}`}
                       onClick={() => onChangeTargetMinutes(m)}
-                      className={`py-2 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
-                        targetMinutes === m
-                          ? "bg-amber-500 text-[#0B0D11] border-amber-400"
-                          : "bg-[#171B24] border-white/[0.08] text-slate-200 hover:border-white/25"
+                      className={`py-1.5 text-[11px] font-semibold rounded-lg border cursor-pointer transition-colors ${
+                        Math.round(targetMinutes) === m
+                          ? "bg-amber-500 text-[#0E0B0A] border-amber-400"
+                          : "bg-[#231A15] border-white/[0.08] text-slate-200 hover:border-white/25"
                       }`}
                     >
                       {m} دقیقه
@@ -654,7 +801,7 @@ export function LibrarySidebar({
                         className={`flex items-center justify-between px-3 py-2 text-xs rounded-lg border transition-colors cursor-pointer ${
                           checked
                             ? "bg-emerald-500/12 border-emerald-500/40 text-emerald-100"
-                            : "bg-[#171B24] border-white/[0.07] text-slate-400"
+                            : "bg-[#231A15] border-white/[0.07] text-slate-400"
                         }`}
                       >
                         <span className="truncate">{opt.label}</span>
@@ -667,24 +814,36 @@ export function LibrarySidebar({
                 </div>
               </div>
 
-              <button
-                type="button"
-                disabled={aiLoading}
-                onClick={handleAutoCondense}
-                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-semibold text-[#0B0D11] bg-amber-500 hover:bg-amber-400 disabled:opacity-50 rounded-lg transition-colors cursor-pointer min-h-[42px]"
-              >
-                {aiLoading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    در حال ساخت نسخه {targetMinutes} دقیقه‌ای...
-                  </>
-                ) : (
-                  <>
-                    <Wand2 className="w-4 h-4" />
-                    تدوین خودکار {targetMinutes} دقیقه‌ای
-                  </>
-                )}
-              </button>
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  disabled={aiLoading}
+                  onClick={handleAutoCondense}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-semibold text-[#0E0B0A] bg-amber-500 hover:bg-amber-400 disabled:opacity-50 rounded-lg transition-colors cursor-pointer min-h-[42px]"
+                >
+                  {aiLoading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      در حال ساخت نسخه {formatTargetLabel(targetMinutes)}...
+                    </>
+                  ) : (
+                    <>
+                      <Wand2 className="w-4 h-4" />
+                      تدوین خودکار {formatTargetLabel(targetMinutes)}
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  data-testid="quick-random-under5-btn"
+                  disabled={aiLoading}
+                  onClick={handleQuickRandomUnder5}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 text-[11px] font-semibold text-amber-100 bg-[#2A1D16] hover:bg-[#36251C] border border-amber-400/35 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                  ادیت سریع رندوم زیر ۵ دقیقه (بدون مدل خاص)
+                </button>
+              </div>
             </div>
 
             {/* Quick Mode Presets */}
@@ -699,7 +858,7 @@ export function LibrarySidebar({
                     type="button"
                     disabled={aiLoading}
                     onClick={() => onRunAiEdit(cmd.prompt, prioritiesSummary)}
-                    className="w-full text-right px-3 py-2 text-xs rounded-lg bg-[#171B24] hover:bg-white/[0.08] border border-white/[0.07] text-slate-200 disabled:opacity-45 cursor-pointer transition-colors"
+                    className="w-full text-right px-3 py-2 text-xs rounded-lg bg-[#231A15] hover:bg-white/[0.08] border border-white/[0.07] text-slate-200 disabled:opacity-45 cursor-pointer transition-colors"
                   >
                     {cmd.label}
                   </button>
@@ -797,7 +956,7 @@ export function LibrarySidebar({
                   value={aiText}
                   onChange={(e) => setAiText(e.target.value)}
                   placeholder={modeConfig.aiPromptPlaceholder}
-                  className="w-full p-2.5 text-xs leading-5 bg-[#171B24] border border-white/[0.09] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-500/70 resize-none"
+                  className="w-full p-2.5 text-xs leading-5 bg-[#231A15] border border-white/[0.09] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-500/70 resize-none"
                 />
                 <button
                   type="submit"
@@ -814,6 +973,22 @@ export function LibrarySidebar({
                 </div>
               )}
             </div>
+
+            {/* Separate Proactive Conversational AI Co-Pilot */}
+            <AiCoachCard
+              projectName={projectName}
+              duration={duration}
+              aspectRatio={aspectRatio}
+              channelMode={channelMode}
+              segmentCount={segments.length}
+              textCount={textOverlays.length}
+              memeCount={memeCount}
+              sfxCount={sfxCount}
+              fxCount={fxCount}
+              lastPrompt={aiHistory[0]?.prompt}
+              activeStyleBridge={activeStyleBridge}
+              onUseSuggestion={(prompt) => setAiText(prompt)}
+            />
 
             {aiHistory.length > 0 && (
               <div className="space-y-2 pt-4 border-t border-white/[0.07]">
@@ -839,6 +1014,16 @@ export function LibrarySidebar({
               </div>
             )}
           </>
+        )}
+
+        {activeTab === "motion" && (
+          <AiMotionGraphicsPanel
+            duration={duration}
+            channelMode={channelMode}
+            segments={segments}
+            captureKeyframes={captureKeyframes}
+            onApplyPlan={(plan, mode) => onApplyMotionGraphics?.(plan, mode)}
+          />
         )}
 
         {activeTab === "shorts" && (
@@ -965,7 +1150,7 @@ export function LibrarySidebar({
                   }
                 }}
                 placeholder="متن فارسی یا انگلیسی را بنویس..."
-                className="w-full p-2.5 text-xs bg-[#171B24] border border-white/[0.1] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-500/70 resize-none"
+                className="w-full p-2.5 text-xs bg-[#231A15] border border-white/[0.1] rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-500/70 resize-none"
               />
 
               {/* Font Family Selector (Persian + English) */}
@@ -1007,7 +1192,7 @@ export function LibrarySidebar({
                     if (editingText) onUpdateText(editingText.id, { fontFamily: f });
                     else setSelectedTextFont(f);
                   }}
-                  className="w-full px-2.5 py-2 text-xs bg-[#171B24] border border-white/[0.1] rounded-lg text-slate-100"
+                  className="w-full px-2.5 py-2 text-xs bg-[#231A15] border border-white/[0.1] rounded-lg text-slate-100"
                 >
                   <optgroup label="فونت‌های فارسی">
                     {FONT_FAMILY_PRESETS.filter((f) => f.lang === "fa").map((fp) => (
@@ -1056,7 +1241,7 @@ export function LibrarySidebar({
                         className={`p-2 rounded-lg border text-center cursor-pointer transition-colors space-y-1 ${
                           active
                             ? "bg-amber-500/15 border-amber-500/70"
-                            : "bg-[#171B24] border-white/[0.08] hover:border-white/25"
+                            : "bg-[#231A15] border-white/[0.08] hover:border-white/25"
                         }`}
                       >
                         <div className="h-6 flex items-center justify-center overflow-hidden">
@@ -1143,7 +1328,7 @@ export function LibrarySidebar({
                       className={`py-1.5 text-[11px] font-medium rounded-md border cursor-pointer ${
                         active
                           ? "bg-amber-500/18 border-amber-500/60 text-amber-200"
-                          : "bg-[#171B24] border-white/[0.08] text-slate-300"
+                          : "bg-[#231A15] border-white/[0.08] text-slate-300"
                       }`}
                     >
                       {pos.label}
@@ -1178,7 +1363,7 @@ export function LibrarySidebar({
               </div>
 
               {/* Shadow, Stroke, Gradient, Opacity & Background */}
-              <div className="p-2.5 rounded-lg bg-[#0D1016] border border-white/[0.08] space-y-2">
+              <div className="p-2.5 rounded-lg bg-[#140F0D] border border-white/[0.08] space-y-2">
                 <div className="text-[11px] font-semibold text-slate-200">
                   سایه، حاشیه، گرادیان و پس‌زمینه
                 </div>
@@ -1339,7 +1524,7 @@ export function LibrarySidebar({
               </div>
 
               {/* Animation & Motion Path Controls */}
-              <div className="space-y-2.5 p-2.5 rounded-lg bg-[#0D1016] border border-white/[0.08]">
+              <div className="space-y-2.5 p-2.5 rounded-lg bg-[#140F0D] border border-white/[0.08]">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="font-semibold text-slate-200">انیمیشن و مسیر حرکتی</span>
                   {editingText && onSeekTo && (
@@ -1363,7 +1548,7 @@ export function LibrarySidebar({
                         if (editingText) onUpdateText(editingText.id, { animIn: val });
                         else setSelectedTextAnimIn(val);
                       }}
-                      className="w-full px-2 py-1.5 text-[11px] bg-[#171B24] border border-white/[0.09] rounded-md text-slate-100"
+                      className="w-full px-2 py-1.5 text-[11px] bg-[#231A15] border border-white/[0.09] rounded-md text-slate-100"
                     >
                       {OVERLAY_ANIMATION_PRESETS.map((a) => (
                         <option key={a.id} value={a.id}>{a.label}</option>
@@ -1379,7 +1564,7 @@ export function LibrarySidebar({
                         if (editingText) onUpdateText(editingText.id, { animOut: val });
                         else setSelectedTextAnimOut(val);
                       }}
-                      className="w-full px-2 py-1.5 text-[11px] bg-[#171B24] border border-white/[0.09] rounded-md text-slate-100"
+                      className="w-full px-2 py-1.5 text-[11px] bg-[#231A15] border border-white/[0.09] rounded-md text-slate-100"
                     >
                       {OVERLAY_ANIMATION_PRESETS.map((a) => (
                         <option key={a.id} value={a.id}>{a.label}</option>
@@ -1480,7 +1665,7 @@ export function LibrarySidebar({
                           className={`py-1 px-1.5 text-[10px] rounded-md border cursor-pointer truncate ${
                             active
                               ? "bg-amber-500/20 border-amber-500/60 text-amber-200"
-                              : "bg-[#171B24] border-white/[0.07] text-slate-300"
+                              : "bg-[#231A15] border-white/[0.07] text-slate-300"
                           }`}
                         >
                           {mp.label}
@@ -1520,7 +1705,7 @@ export function LibrarySidebar({
                       });
                     }
                   }}
-                  className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-[#0B0D11] rounded-lg cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-[#0E0B0A] rounded-lg cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   افزودن این متن در زمان فعلی
@@ -1553,7 +1738,7 @@ export function LibrarySidebar({
                           });
                         }
                       }}
-                      className="px-2 py-1.5 text-[11px] font-medium rounded-md bg-[#171B24] hover:bg-white/[0.09] border border-white/[0.07] text-slate-200 cursor-pointer truncate"
+                      className="px-2 py-1.5 text-[11px] font-medium rounded-md bg-[#231A15] hover:bg-white/[0.09] border border-white/[0.07] text-slate-200 cursor-pointer truncate"
                     >
                       {tpl.label}
                     </button>
@@ -1579,7 +1764,7 @@ export function LibrarySidebar({
                           className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border cursor-pointer text-[11px] ${
                             active
                               ? "bg-amber-500/15 border-amber-500/60 text-amber-100"
-                              : "bg-[#171B24] border-white/[0.07] text-slate-300 hover:border-white/20"
+                              : "bg-[#231A15] border-white/[0.07] text-slate-300 hover:border-white/20"
                           }`}
                         >
                           <div className="min-w-0">
@@ -1632,7 +1817,7 @@ export function LibrarySidebar({
                     className={`py-1.5 px-2 text-[11px] font-medium rounded-lg border cursor-pointer truncate ${
                       subStyle === st.id
                         ? "bg-sky-500/15 border-sky-400/50 text-sky-200"
-                        : "bg-[#171B24] border-white/[0.07] text-slate-300"
+                        : "bg-[#231A15] border-white/[0.07] text-slate-300"
                     }`}
                   >
                     {st.name}
@@ -1646,7 +1831,7 @@ export function LibrarySidebar({
                   value={subTopic}
                   onChange={(e) => setSubTopic(e.target.value)}
                   placeholder="موضوع ویدیو برای ساخت تیتر و زیرنویس فارسی..."
-                  className="w-full p-2 text-xs bg-[#171B24] border border-white/[0.08] rounded-lg text-slate-100 resize-none"
+                  className="w-full p-2 text-xs bg-[#231A15] border border-white/[0.08] rounded-lg text-slate-100 resize-none"
                 />
               )}
 
@@ -1686,7 +1871,7 @@ export function LibrarySidebar({
                 <button
                   type="button"
                   onClick={() => srtInputRef.current?.click()}
-                  className="inline-flex items-center justify-center gap-1.5 py-2 text-xs font-medium bg-[#171B24] border border-white/[0.08] text-slate-200 rounded-lg cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 py-2 text-xs font-medium bg-[#231A15] border border-white/[0.08] text-slate-200 rounded-lg cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   ورود SRT
@@ -1695,7 +1880,7 @@ export function LibrarySidebar({
                   type="button"
                   disabled={subtitlesCount === 0}
                   onClick={onExportSrt}
-                  className="inline-flex items-center justify-center gap-1.5 py-2 text-xs font-medium bg-[#171B24] border border-white/[0.08] text-slate-200 disabled:opacity-40 rounded-lg cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 py-2 text-xs font-medium bg-[#231A15] border border-white/[0.08] text-slate-200 disabled:opacity-40 rounded-lg cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   دانلود SRT
@@ -1716,7 +1901,7 @@ export function LibrarySidebar({
 
         {activeTab === "tools" && (
           <div className="space-y-4">
-            <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#0D1016]">
+            <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#140F0D]">
               {(
                 [
                   { id: "presets", label: "سبک‌ها" },
@@ -1735,7 +1920,7 @@ export function LibrarySidebar({
                   onClick={() => setToolSubTab(sub.id)}
                   className={`py-2 px-1 text-[10px] font-medium rounded-md cursor-pointer transition-colors truncate ${
                     toolSubTab === sub.id
-                      ? "bg-amber-500 text-[#0B0D11] font-semibold"
+                      ? "bg-amber-500 text-[#0E0B0A] font-semibold"
                       : "text-slate-400 hover:text-slate-100"
                   }`}
                 >
@@ -1833,7 +2018,7 @@ export function LibrarySidebar({
                         className={`p-1.5 rounded-lg border cursor-pointer ${
                           activeSegment?.filter === f.id
                             ? "border-amber-500 bg-amber-500/12"
-                            : "border-white/[0.07] bg-[#171B24]"
+                            : "border-white/[0.07] bg-[#231A15]"
                         }`}
                       >
                         <div className={`w-full h-8 rounded bg-gradient-to-br ${f.swatch}`} />
@@ -1862,7 +2047,7 @@ export function LibrarySidebar({
                   </div>
 
                   {activeSegment && (
-                    <div className="space-y-1 p-2 rounded-lg bg-[#0D1016] border border-white/[0.07]">
+                    <div className="space-y-1 p-2 rounded-lg bg-[#140F0D] border border-white/[0.07]">
                       <div className="flex justify-between text-[11px]">
                         <span className="text-slate-300">شدت افکت</span>
                         <span className="font-mono-num text-amber-400">
@@ -1900,7 +2085,7 @@ export function LibrarySidebar({
                         className={`py-2 px-2 text-right rounded-lg border cursor-pointer transition-colors ${
                           activeSegment?.effect === ef.id
                             ? "border-amber-500 bg-amber-500/15 text-amber-200"
-                            : "border-white/[0.07] bg-[#171B24] text-slate-200 hover:border-white/20"
+                            : "border-white/[0.07] bg-[#231A15] text-slate-200 hover:border-white/20"
                         }`}
                       >
                         <div className="text-[11px] font-medium truncate">{ef.name}</div>
@@ -1937,11 +2122,11 @@ export function LibrarySidebar({
                       value={transitionSearch}
                       onChange={(e) => setTransitionSearch(e.target.value)}
                       placeholder="جستجوی ترنزیشن..."
-                      className="w-full pr-8 pl-2.5 py-1.5 text-[11px] bg-[#0D1016] border border-white/[0.09] rounded-md text-slate-100 placeholder:text-slate-500"
+                      className="w-full pr-8 pl-2.5 py-1.5 text-[11px] bg-[#140F0D] border border-white/[0.09] rounded-md text-slate-100 placeholder:text-slate-500"
                     />
                   </div>
                   {activeSegment && activeSegment.transition !== "cut" && (
-                    <div className="space-y-1 p-2 rounded-lg bg-[#0D1016] border border-white/[0.07]">
+                    <div className="space-y-1 p-2 rounded-lg bg-[#140F0D] border border-white/[0.07]">
                       <div className="flex justify-between text-[11px]">
                         <span className="text-slate-300">مدت ترنزیشن</span>
                         <span className="font-mono-num text-amber-400">
@@ -1984,7 +2169,7 @@ export function LibrarySidebar({
                             className={`w-full inline-flex items-center justify-center gap-1 py-2 pl-6 pr-1.5 text-[11px] rounded-lg border cursor-pointer truncate ${
                               activeSegment?.transition === tr.id
                                 ? "border-amber-500 bg-amber-500/15 text-amber-200"
-                                : "border-white/[0.07] bg-[#171B24] text-slate-200 hover:border-white/20"
+                                : "border-white/[0.07] bg-[#231A15] text-slate-200 hover:border-white/20"
                             }`}
                           >
                             <Film className="w-3 h-3 shrink-0" />
@@ -2046,7 +2231,7 @@ export function LibrarySidebar({
                         value={overlaySearch}
                         onChange={(e) => setOverlaySearch(e.target.value)}
                         placeholder="جستجوی پوشش متحرک..."
-                        className="w-full pr-8 pl-2.5 py-1.5 text-[11px] bg-[#0D1016] border border-white/[0.09] rounded-md text-slate-100 placeholder:text-slate-500"
+                        className="w-full pr-8 pl-2.5 py-1.5 text-[11px] bg-[#140F0D] border border-white/[0.09] rounded-md text-slate-100 placeholder:text-slate-500"
                       />
                     </div>
                     <div className="flex flex-wrap gap-1">
@@ -2057,8 +2242,8 @@ export function LibrarySidebar({
                           onClick={() => setOverlayCat(cat)}
                           className={`px-1.5 py-0.5 text-[10px] rounded cursor-pointer ${
                             overlayCat === cat
-                              ? "bg-amber-500 text-[#0B0D11] font-semibold"
-                              : "bg-[#171B24] text-slate-300"
+                              ? "bg-amber-500 text-[#0E0B0A] font-semibold"
+                              : "bg-[#231A15] text-slate-300"
                           }`}
                         >
                           {cat === "all" ? "همه" : cat === "fav" ? "★ محبوب" : cat}
@@ -2067,7 +2252,7 @@ export function LibrarySidebar({
                     </div>
 
                     {selectedOverlay && onUpdateOverlay && (
-                      <div className="p-2.5 rounded-lg bg-[#0D1016] border border-amber-500/40 space-y-2">
+                      <div className="p-2.5 rounded-lg bg-[#140F0D] border border-amber-500/40 space-y-2">
                         <div className="flex items-center justify-between text-[11px]">
                           <span className="font-semibold text-amber-300 truncate">
                             {selectedOverlay.label}
@@ -2083,7 +2268,7 @@ export function LibrarySidebar({
                             </button>
                           )}
                         </div>
-                        <div className="grid grid-cols-2 gap-4">
+                        <div className="grid grid-cols-3 gap-2.5">
                           <div className="space-y-1">
                             <div className="flex justify-between text-[10px]">
                               <span className="text-slate-400">شدت</span>
@@ -2093,6 +2278,7 @@ export function LibrarySidebar({
                             </div>
                             <input
                               type="range"
+                              data-testid="overlay-intensity-slider"
                               min={0.2}
                               max={1.5}
                               step={0.05}
@@ -2100,6 +2286,28 @@ export function LibrarySidebar({
                               onChange={(e) =>
                                 onUpdateOverlay(selectedOverlay.id, {
                                   intensity: Number(e.target.value),
+                                })
+                              }
+                              className="w-full studio-slider"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <div className="flex justify-between text-[10px]">
+                              <span className="text-slate-400">سرعت</span>
+                              <span className="font-mono-num text-cyan-300">
+                                {(selectedOverlay.speed ?? 1).toFixed(2)}x
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              data-testid="overlay-speed-slider"
+                              min={0.25}
+                              max={3.0}
+                              step={0.05}
+                              value={selectedOverlay.speed ?? 1}
+                              onChange={(e) =>
+                                onUpdateOverlay(selectedOverlay.id, {
+                                  speed: Number(e.target.value),
                                 })
                               }
                               className="w-full studio-slider"
@@ -2217,7 +2425,7 @@ export function LibrarySidebar({
                                   label: ov.name,
                                 })
                               }
-                              className="w-full p-2 rounded-lg bg-[#171B24] hover:border-amber-500/50 border border-white/[0.07] text-right cursor-pointer"
+                              className="w-full p-2 rounded-lg bg-[#231A15] hover:border-amber-500/50 border border-white/[0.07] text-right cursor-pointer"
                             >
                               <div className="flex items-center justify-between gap-1 pl-4">
                                 <span className="text-[11px] font-medium text-slate-100 truncate">
@@ -2276,7 +2484,7 @@ export function LibrarySidebar({
                     />
                   </>
                 ) : (
-                  <div className="py-8 px-4 text-center text-xs text-slate-400 bg-[#0D1016] rounded-lg border border-dashed border-white/[0.1]">
+                  <div className="py-8 px-4 text-center text-xs text-slate-400 bg-[#140F0D] rounded-lg border border-dashed border-white/[0.1]">
                     اول یک بخش از ویدیو را انتخاب کن تا ردیابی دوربین را تنظیم کنی.
                   </div>
                 )}
@@ -2302,7 +2510,7 @@ export function LibrarySidebar({
                     />
                   </>
                 ) : (
-                  <div className="py-8 px-4 text-center text-xs text-slate-400 bg-[#0D1016] rounded-lg border border-dashed border-white/[0.1]">
+                  <div className="py-8 px-4 text-center text-xs text-slate-400 bg-[#140F0D] rounded-lg border border-dashed border-white/[0.1]">
                     اول یک بخش از ویدیو را انتخاب کن تا سرعت تدریجی (Speed Ramp) آن را تنظیم کنی.
                   </div>
                 )}
@@ -2312,7 +2520,7 @@ export function LibrarySidebar({
             {toolSubTab === "sfx" && (
               <div className="space-y-3">
                 {/* Global preview/add controls */}
-                <div className="p-2.5 rounded-lg bg-[#0D1016] border border-white/[0.08] space-y-2">
+                <div className="p-2.5 rounded-lg bg-[#140F0D] border border-white/[0.08] space-y-2">
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-1">
                       <div className="flex justify-between text-[10px]">
@@ -2366,7 +2574,7 @@ export function LibrarySidebar({
                       <button
                         type="button"
                         onClick={() => customSfxInputRef.current?.click()}
-                        className="w-full inline-flex items-center justify-center gap-1.5 py-2 text-[11px] font-medium bg-[#171B24] hover:bg-white/[0.08] border border-dashed border-amber-500/40 text-amber-200 rounded-lg cursor-pointer"
+                        className="w-full inline-flex items-center justify-center gap-1.5 py-2 text-[11px] font-medium bg-[#231A15] hover:bg-white/[0.08] border border-dashed border-amber-500/40 text-amber-200 rounded-lg cursor-pointer"
                       >
                         <Upload className="w-3.5 h-3.5" />
                         آپلود افکت صوتی سفارشی (MP3/WAV)
@@ -2393,7 +2601,7 @@ export function LibrarySidebar({
                     value={sfxSearch}
                     onChange={(e) => setSfxSearch(e.target.value)}
                     placeholder="جستجوی افکت صوتی..."
-                    className="w-full pr-8 pl-2.5 py-1.5 text-[11px] bg-[#0D1016] border border-white/[0.09] rounded-md text-slate-100 placeholder:text-slate-500"
+                    className="w-full pr-8 pl-2.5 py-1.5 text-[11px] bg-[#140F0D] border border-white/[0.09] rounded-md text-slate-100 placeholder:text-slate-500"
                   />
                 </div>
 
@@ -2409,7 +2617,12 @@ export function LibrarySidebar({
                       { id: "ترنزیشن", label: "ووش و گلیچ" },
                       { id: "طنز", label: "طنز" },
                       { id: "هیجان", label: "تشویق" },
-                      { id: "طبیعی و محیطی", label: "طبیعی" },
+                      { id: "طبیعی و محیطی", label: "طبیعی/باران" },
+                      { id: "حیوانات", label: "حیوانات" },
+                      { id: "ماشین", label: "ماشین" },
+                      { id: "تایپ", label: "تایپ" },
+                      { id: "گیم اور", label: "گیم اور" },
+                      { id: "صحبت", label: "صحبت" },
                       { id: "سفارشی", label: "سفارشی" },
                     ] as const
                   ).map((cat) => (
@@ -2419,8 +2632,8 @@ export function LibrarySidebar({
                       onClick={() => setSfxFilter(cat.id)}
                       className={`px-2 py-1 text-[10px] font-medium rounded-md cursor-pointer ${
                         sfxFilter === cat.id
-                          ? "bg-amber-500 text-[#0B0D11] font-semibold"
-                          : "bg-[#171B24] text-slate-300 hover:bg-white/[0.08]"
+                          ? "bg-amber-500 text-[#0E0B0A] font-semibold"
+                          : "bg-[#231A15] text-slate-300 hover:bg-white/[0.08]"
                       }`}
                     >
                       {cat.label}
@@ -2437,7 +2650,7 @@ export function LibrarySidebar({
                     {customSynthSfxList.map((spec) => (
                       <div
                         key={spec.id}
-                        className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#171B24] border border-cyan-500/25"
+                        className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#231A15] border border-cyan-500/25"
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-medium text-slate-100 truncate">
@@ -2490,7 +2703,7 @@ export function LibrarySidebar({
                     {customSfxAssets.map((asset) => (
                       <div
                         key={asset.id}
-                        className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#171B24] border border-amber-500/25"
+                        className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#231A15] border border-amber-500/25"
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-medium text-slate-100 truncate">
@@ -2550,7 +2763,7 @@ export function LibrarySidebar({
                       return (
                         <div
                           key={sfx.id}
-                          className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#171B24] border border-white/[0.07]"
+                          className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#231A15] border border-white/[0.07]"
                         >
                           <div className="min-w-0">
                             <div className="text-xs font-medium text-slate-100 truncate">
@@ -2605,7 +2818,7 @@ export function LibrarySidebar({
                 )}
 
                 {sfxFilter === "سفارشی" && customSfxAssets.length === 0 && customSynthSfxList.length === 0 && (
-                  <div className="py-6 text-center text-xs text-slate-400 bg-[#0D1016] rounded-lg border border-dashed border-white/[0.1]">
+                  <div className="py-6 text-center text-xs text-slate-400 bg-[#140F0D] rounded-lg border border-dashed border-white/[0.1]">
                     هنوز افکت صوتی سفارشی آپلود یا ساخته نشده است.
                   </div>
                 )}
@@ -2628,7 +2841,7 @@ export function LibrarySidebar({
 
                 {/* Selected Meme Animation, Crop & Keyframes */}
                 {selectedMeme && onUpdateMeme && (
-                  <div className="p-2.5 rounded-lg bg-[#0D1016] border border-violet-500/40 space-y-2">
+                  <div className="p-2.5 rounded-lg bg-[#140F0D] border border-violet-500/40 space-y-2">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="font-semibold text-violet-300 truncate">
                         تنظیمات و انیمیشن: {selectedMeme.caption || "استیکر/میم انتخاب‌شده"}
@@ -2651,7 +2864,7 @@ export function LibrarySidebar({
                             animation: e.target.value as OverlayAnimationId,
                           })
                         }
-                        className="w-full px-2 py-1.5 text-[11px] bg-[#171B24] border border-white/[0.08] rounded-md text-slate-100"
+                        className="w-full px-2 py-1.5 text-[11px] bg-[#231A15] border border-white/[0.08] rounded-md text-slate-100"
                       >
                         {OVERLAY_ANIMATION_PRESETS.map((a) => (
                           <option key={a.id} value={a.id}>{a.label}</option>
@@ -2664,7 +2877,7 @@ export function LibrarySidebar({
                             animOut: e.target.value as OverlayAnimationId,
                           })
                         }
-                        className="w-full px-2 py-1.5 text-[11px] bg-[#171B24] border border-white/[0.08] rounded-md text-slate-100"
+                        className="w-full px-2 py-1.5 text-[11px] bg-[#231A15] border border-white/[0.08] rounded-md text-slate-100"
                       >
                         {OVERLAY_ANIMATION_PRESETS.map((a) => (
                           <option key={a.id} value={a.id}>{a.label}</option>
@@ -2687,7 +2900,7 @@ export function LibrarySidebar({
                             className={`px-2 py-1 rounded text-[10px] font-mono-num cursor-pointer transition-colors ${
                               (selectedMeme.cropAspect || "free") === c.id
                                 ? "bg-violet-500 text-white font-bold"
-                                : "bg-[#171B24] text-slate-300 hover:bg-white/[0.1]"
+                                : "bg-[#231A15] text-slate-300 hover:bg-white/[0.1]"
                             }`}
                           >
                             {c.label}
@@ -2749,7 +2962,7 @@ export function LibrarySidebar({
                               motionKeyframes: mp.keyframes.length > 0 ? mp.keyframes : undefined,
                             })
                           }
-                          className="py-1 px-1.5 text-[10px] rounded-md border border-white/[0.08] bg-[#171B24] hover:border-violet-400/60 text-slate-200 cursor-pointer truncate"
+                          className="py-1 px-1.5 text-[10px] rounded-md border border-white/[0.08] bg-[#231A15] hover:border-violet-400/60 text-slate-200 cursor-pointer truncate"
                         >
                           {mp.label}
                         </button>
@@ -2758,7 +2971,7 @@ export function LibrarySidebar({
                   </div>
                 )}
                 {/* Photo Vault for Host, Friend & Topic images */}
-                <div className="space-y-2.5 p-3 rounded-lg bg-[#0D1016] border border-white/[0.08]">
+                <div className="space-y-2.5 p-3 rounded-lg bg-[#140F0D] border border-white/[0.08]">
                   <div className="space-y-0.5">
                     <h3 className="text-xs font-bold text-slate-100">
                       عکس من و رفیقم و تصاویر پروژه
@@ -2774,7 +2987,7 @@ export function LibrarySidebar({
                         key={role}
                         type="button"
                         onClick={() => onUploadPhotoAsset(role)}
-                        className="inline-flex flex-col items-center justify-center gap-1 py-2 px-1 text-[10px] font-medium bg-[#171B24] hover:bg-white/[0.08] border border-white/[0.09] text-slate-200 rounded-lg cursor-pointer"
+                        className="inline-flex flex-col items-center justify-center gap-1 py-2 px-1 text-[10px] font-medium bg-[#231A15] hover:bg-white/[0.08] border border-white/[0.09] text-slate-200 rounded-lg cursor-pointer"
                       >
                         <Upload className="w-3.5 h-3.5 text-amber-400" />
                         <span className="truncate">{ROLE_LABELS[role]}</span>
@@ -2787,7 +3000,7 @@ export function LibrarySidebar({
                       {photoAssets.map((asset) => (
                         <div
                           key={asset.id}
-                          className="relative group rounded-lg overflow-hidden bg-[#171B24] border border-white/[0.08]"
+                          className="relative group rounded-lg overflow-hidden bg-[#231A15] border border-white/[0.08]"
                         >
                           <button
                             type="button"
@@ -2844,7 +3057,7 @@ export function LibrarySidebar({
                   <button
                     type="button"
                     onClick={() => customMemeInputRef.current?.click()}
-                    className="w-full inline-flex items-center justify-center gap-2 py-2 text-xs font-medium bg-[#171B24] border border-dashed border-white/20 text-slate-200 rounded-lg cursor-pointer"
+                    className="w-full inline-flex items-center justify-center gap-2 py-2 text-xs font-medium bg-[#231A15] border border-dashed border-white/20 text-slate-200 rounded-lg cursor-pointer"
                   >
                     <Upload className="w-3.5 h-3.5 text-amber-400" />
                     آپلود میم یا گیف دلخواه
@@ -2852,7 +3065,7 @@ export function LibrarySidebar({
 
                   {/* Goal FX Quick Pair (Overlay + SFX) */}
                   {onTriggerGoalFx && (
-                    <div className="p-2 rounded-lg bg-[#0D1016] border border-amber-500/25 space-y-1.5">
+                    <div className="p-2 rounded-lg bg-[#140F0D] border border-amber-500/25 space-y-1.5">
                       <div className="text-[11px] font-semibold text-amber-200">
                         افکت‌های سریع لحظه گل
                       </div>
@@ -2885,7 +3098,7 @@ export function LibrarySidebar({
                       value={memeSearch}
                       onChange={(e) => setMemeSearch(e.target.value)}
                       placeholder="جستجو در میم، استیکر، فوتبال، گیم..."
-                      className="w-full pr-8 pl-2.5 py-1.5 text-[11px] bg-[#0D1016] border border-white/[0.09] rounded-md text-slate-100 placeholder:text-slate-500"
+                      className="w-full pr-8 pl-2.5 py-1.5 text-[11px] bg-[#140F0D] border border-white/[0.09] rounded-md text-slate-100 placeholder:text-slate-500"
                     />
                   </div>
 
@@ -2915,8 +3128,8 @@ export function LibrarySidebar({
                         onClick={() => setMemeFilter(cat.id)}
                         className={`px-2 py-1 text-[10px] font-medium rounded-md cursor-pointer transition-colors ${
                           memeFilter === cat.id
-                            ? "bg-amber-500 text-[#0B0D11] font-semibold"
-                            : "bg-[#171B24] text-slate-300 hover:bg-white/[0.08]"
+                            ? "bg-amber-500 text-[#0E0B0A] font-semibold"
+                            : "bg-[#231A15] text-slate-300 hover:bg-white/[0.08]"
                         }`}
                       >
                         {cat.label}
@@ -2941,7 +3154,7 @@ export function LibrarySidebar({
                     const filtered = MEME_PRESETS.filter(matchMeme);
                     if (filtered.length === 0) {
                       return (
-                        <div className="py-6 text-center text-xs text-slate-400 bg-[#0D1016] rounded-lg border border-dashed border-white/[0.1]">
+                        <div className="py-6 text-center text-xs text-slate-400 bg-[#140F0D] rounded-lg border border-dashed border-white/[0.1]">
                           موردی با این جستجو یا فیلتر پیدا نشد.
                         </div>
                       );
@@ -3004,9 +3217,9 @@ export function LibrarySidebar({
                                       onClick={() =>
                                         onAddMeme(meme.id, meme.defaultCaption, meme.suggestedSfx)
                                       }
-                                      className="w-full p-1.5 rounded-lg bg-[#171B24] border border-white/[0.07] hover:border-amber-500/50 cursor-pointer text-right group"
+                                      className="w-full p-1.5 rounded-lg bg-[#231A15] border border-white/[0.07] hover:border-amber-500/50 cursor-pointer text-right group"
                                     >
-                                      <div className="aspect-square rounded overflow-hidden bg-[#0D1016] flex items-center justify-center relative">
+                                      <div className="aspect-square rounded overflow-hidden bg-[#140F0D] flex items-center justify-center relative">
                                         {!failedImages[meme.id] ? (
                                           <img
                                             src={meme.imageUrl}

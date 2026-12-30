@@ -28,6 +28,7 @@ import {
   parseYouTubeRetentionInput,
 } from "../utils/retentionAnalyzer";
 import { postAiJson } from "../utils/aiClient";
+import { isOfflineOrQuotaError } from "../utils/offlineAiEngine";
 import { formatTime } from "../utils/time";
 
 type InnerTab = "hooks" | "intro" | "retention" | "report";
@@ -135,6 +136,15 @@ export function HookRetentionPanel({
     } catch (err: unknown) {
       if ((err as { name?: string })?.name === "AbortError") {
         setError("تحلیل توسط کاربر متوقف شد.");
+      } else if (isOfflineOrQuotaError(err)) {
+        onReportChange({
+          ...localFallback,
+          summary:
+            "تحلیل با موتور هوشمند محلی (آفلاین · رایگان و نامحدود) بر اساس ریتم و ساختار تایم‌لاین انجام شد.",
+          createdAt: Date.now(),
+        });
+        setError(null);
+        setInnerTab("hooks");
       } else {
         setError(
           err instanceof Error && err.message

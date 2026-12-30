@@ -13,6 +13,10 @@ export const MEDIA_VAULT_STORE = "media_vault";
 const OPFS_MEDIA_DIR = "tadvingar_media";
 const OPFS_PROXY_DIR = "tadvingar_proxies";
 const MAX_SNAPSHOTS = 24;
+/** Target studio storage ceiling requested from the browser (30 GiB). Actual capacity depends on device free disk & browser policy. */
+export const STUDIO_TARGET_QUOTA_BYTES = 30 * 1024 * 1024 * 1024;
+/** Safe per-file streaming auto-copy cap inside OPFS (8 GiB); larger files stay directly referenced without duplicating. */
+export const RECOMMENDED_MAX_OPFS_FILE_BYTES = 8 * 1024 * 1024 * 1024;
 
 export interface StorageEstimateInfo {
   supported: boolean;
@@ -21,6 +25,25 @@ export interface StorageEstimateInfo {
   quotaBytes: number | null;
   usageBytes: number | null;
   freeBytes: number | null;
+  isPersisted: boolean;
+  targetQuotaBytes: number;
+}
+
+/**
+ * Requests persistent browser storage so Chromium/Safari grant higher quota (up to ~60-80% of free disk)
+ * and do not evict large OPFS projects automatically.
+ */
+export async function requestPersistentStorage(): Promise<boolean> {
+  if (typeof navigator === "undefined" || !navigator.storage?.persist) {
+    return false;
+  }
+  try {
+    const already = navigator.storage.persisted ? await navigator.storage.persisted() : false;
+    if (already) return true;
+    return await navigator.storage.persist();
+  } catch {
+    return false;
+  }
 }
 
 export function openStudioDatabase(): Promise<IDBDatabase> {
@@ -84,6 +107,15 @@ export async function estimateDeviceStorage(): Promise<StorageEstimateInfo> {
   let usageBytes: number | null = null;
   let freeBytes: number | null = null;
   let supported = false;
+  let isPersisted = false;
+
+  if (typeof navigator !== "undefined" && navigator.storage?.persisted) {
+    try {
+      isPersisted = await navigator.storage.persisted();
+    } catch {
+      isPersisted = false;
+    }
+  }
 
   if (typeof navigator !== "undefined" && navigator.storage?.estimate) {
     try {
@@ -106,6 +138,8 @@ export async function estimateDeviceStorage(): Promise<StorageEstimateInfo> {
     quotaBytes,
     usageBytes,
     freeBytes,
+    isPersisted,
+    targetQuotaBytes: STUDIO_TARGET_QUOTA_BYTES,
   };
 }
 

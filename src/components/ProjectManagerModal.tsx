@@ -21,6 +21,14 @@ import type {
   StoredMediaRef,
 } from "../types/editor";
 import { formatBytes } from "../utils/exportPlanner";
+import {
+  DEVICE_FAMILIES,
+  estimateRecommendedStorageNote,
+  getDeviceFamily,
+  getProfileMeta,
+  getProfilesForFamily,
+  type DeviceFamilyId,
+} from "../utils/deviceProfiles";
 import type { StorageEstimateInfo } from "../utils/projectStorage";
 import { formatTimecode } from "../utils/time";
 import { ProxyPanel } from "./ProxyPanel";
@@ -64,6 +72,8 @@ interface ProjectManagerModalProps {
   onDeleteProxy: (mediaId: string) => void;
   onClearAllProxies: () => void;
   onRelinkOriginal: () => void;
+  onRequestPersistentStorage?: () => void;
+  onApplyDevicePreset?: (profile: PerformanceProfile) => void;
 }
 
 const REASON_LABELS: Record<ProjectSnapshot["reason"], string> = {
@@ -120,11 +130,22 @@ export function ProjectManagerModal({
   onDeleteProxy,
   onClearAllProxies,
   onRelinkOriginal,
+  onRequestPersistentStorage,
+  onApplyDevicePreset,
 }: ProjectManagerModalProps) {
   const [snapLabel, setSnapLabel] = useState("");
   const backupInputRef = useRef<HTMLInputElement>(null);
 
   if (!open) return null;
+
+  const activeFamily: DeviceFamilyId = getDeviceFamily(performanceProfile);
+  const activeMeta = getProfileMeta(performanceProfile);
+  const familyInfo = DEVICE_FAMILIES[activeFamily];
+  const familyProfiles = getProfilesForFamily(activeFamily);
+  const storageAdvice = estimateRecommendedStorageNote(
+    storageInfo?.freeBytes ?? null,
+    performanceProfile
+  );
 
   const usagePct =
     storageInfo?.quotaBytes && storageInfo.usageBytes != null
@@ -172,10 +193,10 @@ export function ProjectManagerModal({
                 : "ذخیره خودکار فعال"}
             </span>
           </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-400">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
             <span className="inline-flex items-center gap-1.5">
               <HardDrive className="w-3.5 h-3.5 text-amber-400" />
-              حافظه IndexedDB / OPFS
+              حافظه IndexedDB / OPFS (سقف هدف 30 GB)
             </span>
             <span className="font-mono-num text-slate-200">
               {storageInfo?.usageBytes != null && storageInfo?.quotaBytes != null
@@ -193,8 +214,24 @@ export function ProjectManagerModal({
               />
             </div>
           ) : null}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <span className={`text-[10.5px] ${storageInfo?.isPersisted ? "text-emerald-300" : "text-slate-400"}`}>
+              {storageInfo?.isPersisted
+                ? "✓ حافظه پایدار فعال است"
+                : "سقف واقعی تابع فضای آزاد دیسک و مرورگر است"}
+            </span>
+            {onRequestPersistentStorage && !storageInfo?.isPersisted && (
+              <button
+                type="button"
+                onClick={onRequestPersistentStorage}
+                className="px-2.5 py-1 text-[10.5px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-amber-200 rounded-md cursor-pointer"
+              >
+                فعال‌سازی حافظه پایدار
+              </button>
+            )}
+          </div>
           <p className="text-[10px] text-slate-500 leading-5">
-            ویدیوهای زیر ۲ گیگابایت در OPFS مرورگر (نه در localStorage) ذخیره می‌شوند تا هنگام رفرش یا قطع اینترنت بازیابی شوند. فایل‌های بسیار سنگین (۳ تا ۴ ساعته / بالای ۲ گیگابایت) بدون کپی اضافه به‌صورت مستقیم از دستگاه خوانده می‌شوند.
+            فایل‌های تا ۸ گیگابایت در OPFS مرورگر (نه localStorage) به‌صورت جریانی ذخیره می‌شوند تا با رفرش یا قطع اینترنت حفظ شوند؛ سقف هدف استودیو ۳۰ گیگابایت است اما مقدار واقعی را مرورگر بر اساس فضای خالی دستگاه تعیین می‌کند.
           </p>
           {oversizedSourceNotice && (
             <div className="text-[11px] text-sky-200 bg-sky-500/10 border border-sky-500/25 rounded-md px-2.5 py-1.5 leading-5">
@@ -210,37 +247,99 @@ export function ProjectManagerModal({
           </div>
         </div>
 
-        {/* Redmi Note 14 / Performance Profile */}
-        <div className="p-3 rounded-lg bg-[#0D1016] border border-white/[0.07] space-y-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
-            <Cpu className="w-3.5 h-3.5 text-amber-400" />
-            تنظیم عملکرد پیش‌نمایش (ردمی نوت ۱۴ / ۸ گیگ رم)
+        {/* Dual-Device Performance Profile: Xiaomi Redmi Note 14 & Samsung Galaxy S24 Ultra (8K) */}
+        <div
+          data-testid="device-profile-panel"
+          className="p-3 rounded-xl bg-[#140F0D] border border-amber-200/[0.1] space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-[#FBF4ED]">
+              <Cpu className="w-3.5 h-3.5 text-amber-400" />
+              پروفایل سخت‌افزاری دستگاه
+            </div>
+            <span className="text-[10px] text-amber-300/90 font-medium">
+              {familyInfo.osNote}
+            </span>
           </div>
+
+          {/* Device Family Switcher */}
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#0E0B0A] border border-amber-200/[0.08]">
+            {(["note14", "s24_ultra"] as DeviceFamilyId[]).map((famId) => {
+              const info = DEVICE_FAMILIES[famId];
+              const isSelected = activeFamily === famId;
+              return (
+                <button
+                  key={famId}
+                  type="button"
+                  data-testid={`device-family-${famId}`}
+                  onClick={() => {
+                    const target = famId === "s24_ultra" ? "s24_balanced" : "balanced";
+                    onChangePerformanceProfile(target);
+                  }}
+                  className={`py-2 px-2 rounded-md text-center cursor-pointer transition-colors ${
+                    isSelected
+                      ? "bg-amber-500 text-[#140D08] font-bold"
+                      : "text-amber-100/65 hover:text-[#FBF4ED] hover:bg-amber-100/[0.05]"
+                  }`}
+                >
+                  <div className="text-[11px] font-bold leading-4">{info.shortLabel}</div>
+                  <div
+                    className={`text-[9.5px] leading-4 truncate ${
+                      isSelected ? "text-[#140D08]/80" : "text-amber-100/45"
+                    }`}
+                  >
+                    {famId === "s24_ultra" ? "۸GB · ۲۵۶GB · 8K" : "۸GB · 1080p/4K"}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="text-[10px] text-amber-100/70 leading-4">
+            {familyInfo.specsSummary}
+          </div>
+
+          {/* 3 Dedicated Tiers for the Selected Device */}
           <div className="grid grid-cols-3 gap-1.5">
-            {(
-              [
-                { id: "lite", label: "سبک (کمترین لگ)" },
-                { id: "balanced", label: "متعادل (ردمی نوت ۱۴)" },
-                { id: "high", label: "کیفیت بالا" },
-              ] as const
-            ).map((opt) => (
+            {familyProfiles.map((opt) => (
               <button
                 key={opt.id}
                 type="button"
+                data-testid={`perf-tier-${opt.id}`}
                 onClick={() => onChangePerformanceProfile(opt.id)}
-                className={`py-2 px-1.5 text-[10px] font-semibold rounded-lg border cursor-pointer ${
+                className={`py-2 px-1.5 text-[10px] font-semibold rounded-lg border cursor-pointer transition-colors ${
                   performanceProfile === opt.id
-                    ? "bg-amber-500/18 border-amber-500 text-amber-200"
-                    : "bg-[#171B24] border-white/[0.08] text-slate-400 hover:text-slate-100"
+                    ? "bg-amber-500/20 border-amber-400 text-amber-100"
+                    : "bg-[#1A1310] border-amber-200/[0.08] text-amber-100/60 hover:text-[#FBF4ED]"
                 }`}
               >
-                {opt.label}
+                {opt.shortLabel}
               </button>
             ))}
           </div>
-          <p className="text-[10px] text-slate-500 leading-5">
-            حالت سبک و متعادل فقط وضوح پیش‌نمایش را بهینه می‌کنند تا گوشی داغ نشود و لگ نگیرد؛ خروجی نهایی MP4 همیشه با وضوح کامل انتخابی رندر می‌شود.
-          </p>
+
+          <div className="rounded-lg bg-[#1A1310] border border-amber-200/[0.07] p-2.5 space-y-1.5 text-[10.5px]">
+            <div className="font-bold text-amber-200">{activeMeta.label}</div>
+            <p className="text-amber-100/75 leading-4">{activeMeta.description}</p>
+            <p className="text-amber-100/50 leading-4">{activeMeta.thermalTip}</p>
+            <p
+              className={`leading-4 ${
+                storageAdvice.status === "warn" ? "text-amber-300 font-semibold" : "text-emerald-300/85"
+              }`}
+            >
+              {storageAdvice.message}
+            </p>
+            {onApplyDevicePreset && (
+              <button
+                type="button"
+                data-testid="apply-device-preset-btn"
+                onClick={() => onApplyDevicePreset(performanceProfile)}
+                className="w-full mt-1 py-1.5 rounded-md bg-amber-500/18 hover:bg-amber-500/28 border border-amber-400/35 text-amber-200 text-[10.5px] font-bold cursor-pointer"
+              >
+                اعمال خودکار پروکسی ({activeMeta.recommendedProxyResolution}) و تنظیم خروجی ({activeMeta.defaultExportResolution.toUpperCase()})
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Proxy Media & Original Preservation */}
@@ -256,6 +355,8 @@ export function ProjectManagerModal({
           proxyGenerating={proxyGenerating}
           proxyDiskBytes={proxyDiskBytes}
           activeDecoderCount={activeDecoderCount}
+          performanceProfile={performanceProfile}
+          freeBytes={storageInfo?.freeBytes ?? null}
           onChangeSettings={onChangeProxySettings}
           onGenerateMainProxy={onGenerateMainProxy}
           onCancelProxy={onCancelProxy}

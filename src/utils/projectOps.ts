@@ -122,9 +122,10 @@ export function buildFreshProjectRecord(opts: {
   aspectRatio?: AspectRatio;
   isDemoMode?: boolean;
 }): ProjectRecord {
-  const channelMode: ChannelModeId = opts.channelMode || "football";
+  const channelMode: ChannelModeId = opts.channelMode || "general";
   const aspectRatio: AspectRatio = opts.aspectRatio || "16:9";
   const isDemoMode = opts.isDemoMode ?? false;
+  const isFootball = channelMode === "football";
   const now = Date.now();
   const baseState = {
     segments: isDemoMode
@@ -134,7 +135,7 @@ export function buildFreshProjectRecord(opts: {
             start: 0,
             end: 15,
             keep: true,
-            label: "شروع هیجانی",
+            label: isFootball ? "شروع هیجانی" : "شروع ویدیو",
             category: "intro" as const,
             speed: 1,
             filter: "none" as const,
@@ -143,6 +144,7 @@ export function buildFreshProjectRecord(opts: {
             zoomLevel: 1,
             order: 0,
             protected: false,
+            ...(isFootball ? {} : { camMode: "gameplay_full" as const }),
           },
           {
             id: `seg-${now}-2`,
@@ -158,6 +160,7 @@ export function buildFreshProjectRecord(opts: {
             zoomLevel: 1,
             order: 1,
             protected: false,
+            ...(isFootball ? {} : { camMode: "gameplay_full" as const }),
           },
           {
             id: `seg-${now}-3`,
@@ -173,6 +176,7 @@ export function buildFreshProjectRecord(opts: {
             zoomLevel: 1,
             order: 2,
             protected: false,
+            ...(isFootball ? {} : { camMode: "gameplay_full" as const }),
           },
         ]
       : [
@@ -190,6 +194,7 @@ export function buildFreshProjectRecord(opts: {
             zoomLevel: 1,
             order: 0,
             protected: false,
+            ...(isFootball ? {} : { camMode: "gameplay_full" as const }),
           },
         ],
     sfxEvents: [],
@@ -207,10 +212,10 @@ export function buildFreshProjectRecord(opts: {
     thumbnailDataUrl: null,
     channelMode,
     aspectRatio,
-    targetMinutes: aspectRatio === "9:16" ? 1 : 15,
+    targetMinutes: aspectRatio === "9:16" ? 1 : 5,
     duration: isDemoMode ? DEFAULT_DEMO_DURATION : 30,
     isDemoMode,
-    isDemoFacecam: true,
+    isDemoFacecam: false,
     facecamName: null,
     facecamConfig: {
       enabled: false,

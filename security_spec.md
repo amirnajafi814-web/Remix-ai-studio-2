@@ -1,31 +1,29 @@
-# Security Specification — Remix Studio («تدوینگر»)
+# Security Specification — Remix Studio Firestore
 
-## Data Invariants
-1. **Default-Deny Baseline:** Every path not explicitly matched is denied (`read, write: if false`).
-2. **Strict PII & Owner Isolation:** `users/{userId}` holds `email` and `photoURL`. Only the verified owner (`request.auth.uid == userId && request.auth.token.email_verified == true`) can read or write their own profile.
-3. **Master Gate Ownership:** Every project in `users/{userId}/projects/{projectId}` requires the parent `users/{userId}` document to exist and strictly belong to the verified owner.
-4. **Immutable Ownership & Timestamps:** `uid`, `ownerId`, `projectId`, and `createdAt` can never change on update. `createdAt` on create and `updatedAt` on create/update must equal `request.time`.
-5. **Query-Level Enforcement:** `allow list` on `users/{userId}/projects` strictly evaluates `resource.data.ownerId == request.auth.uid` so queries cannot delegate security to client code.
-6. **Zero Shadow Fields & Bounded Strings:** All writes enforce exact key allowlists (`hasAll`/`hasOnly` on create, `affectedKeys().hasOnly(...)` on update) and explicit string length limits plus ID regex guards (`^[a-zA-Z0-9_-]+$`).
+## Phase 0: Data Invariants
+1. **Strict Owner Isolation (PII & Projects):** A user may only `get`, `create`, `update`, `delete`, and `list` documents under `/users/{userId}` where `userId == request.auth.uid`. Unauthenticated callers and other signed-in users are denied.
+2. **Verified Email on Writes:** All client writes require `request.auth != null && request.auth.token.email_verified == true`.
+3. **Immutable Identity & Timestamps:** `uid`, `ownerId`, `projectId`, `snapshotId`, and `createdAt` can never change on update. `createdAt` must equal `request.time` on create; `updatedAt` must equal `request.time` on create and update.
+4. **Parent Gate for Snapshots:** A snapshot under `/users/{userId}/projects/{projectId}/snapshots/{snapshotId}` cannot be created or modified unless the parent project exists and its `ownerId == request.auth.uid`.
+5. **Bounded Payload & No Shadow Fields:** Every document enforces `hasAll` + `hasOnly` on create, `affectedKeys().hasOnly(...)` on update, strict ID regex (`^[a-zA-Z0-9_\-]+$`, `<= 128` chars), and string/number bounds.
 
-## Dirty Dozen Attack Payloads (All Must Fail with `PERMISSION_DENIED`)
-1. Unauthenticated `get` on `/users/alice`
-2. Unauthenticated `create` on `/users/alice/projects/p1`
-3. Unverified email user (`email_verified: false`) writing `/users/alice`
-4. Cross-user read: Bob reading `/users/alice` (PII leak)
-5. Cross-user project list: Bob querying `/users/alice/projects`
-6. Cross-user write: Bob creating `/users/alice/projects/p1` with `ownerId: "bob"`
-7. Shadow field injection on profile create: `{ uid: "alice", displayName: "A", isAdmin: true, createdAt, updatedAt }`
-8. Role/owner spoofing on project update: changing `ownerId` from `"alice"` to `"bob"`
-9. Immutable timestamp tamper: changing `createdAt` on project update
-10. Client-forged timestamp: sending a future millisecond timestamp instead of `request.time`
-11. ID poisoning: creating `/users/alice/projects/../../evil` or a 200-char project ID
-12. Value poisoning: updating `name` to a 500-char string or setting `duration: -10` / `aspectRatio: "21:9"`
+## The "Dirty Dozen" Attack Payloads (All Must Return PERMISSION_DENIED)
+1. **Cross-user profile read:** User B calls `get /users/userA`.
+2. **Cross-user project list:** User B calls `list /users/userA/projects`.
+3. **Unverified email write:** User with `email_verified: false` creates `/users/userA/projects/p1`.
+4. **Identity spoofing on create:** User A creates `/users/userA/projects/p1` with `ownerId: "userB"`.
+5. **Shadow field injection:** User A creates `/users/userA` with extra field `isAdmin: true`.
+6. **Immutable field tampering:** User A updates `/users/userA/projects/p1` changing `ownerId` or `createdAt`.
+7. **Timestamp spoofing:** User A creates `/users/userA/projects/p1` with client-forged `createdAt: "2020-01-01T00:00:00Z"`.
+8. **ID poisoning:** User A creates `/users/userA/projects/../../admin$bad` or a 200-char ID.
+9. **Type/value poisoning on update:** User A updates `name` to a number `12345` or a 500-char string.
+10. **Invalid enum injection:** User A updates `aspectRatio` to `"21:9"` or `channelMode` to `"unknown_mode"`.
+11. **Orphaned snapshot write:** User A creates `/users/userA/projects/missing/snapshots/s1` when parent project does not exist.
+12. **Blanket root access:** Any user reads or writes `/settings/global` or any unlisted collection.
 
-## Red Team Audit Summary
-- **Identity Spoofing:** Blocked (`request.auth.uid == userId`, `ownerId == request.auth.uid`, immutable on update).
-- **Email Spoofing:** Blocked (`request.auth.token.email_verified == true` required on all owner ops).
-- **PII Blanket Read:** Blocked (no `isSignedIn()` blanket reads anywhere).
-- **Query Trust:** Blocked (`allow list` checks `resource.data.ownerId == request.auth.uid`).
-- **Shadow/Value Poisoning:** Blocked (`isValidUserProfile` / `isValidProject` wrap both `create` and `update` with `hasOnly`, `affectedKeys().hasOnly`, type, enum, and size checks).
-- **Resource Poisoning:** Blocked (`isValidId` <= 128 chars, bounded strings, bounded numbers).
+## Red Team Review Summary
+- Global safety net catch-all denies all unlisted paths (`match /{document=**} { allow read, write: if false; }`).
+- Zero `isSignedIn()` blanket reads or client-delegated `list` queries.
+- All `allow update` blocks begin with `isValid[Entity](incoming())` and partition mutations via `affectedKeys().hasOnly(...)`.
+- No `incoming()` or `request.resource` referenced inside `allow read` or `allow delete`.
+- No `admin` role or privilege-escalation surface exists in this app.

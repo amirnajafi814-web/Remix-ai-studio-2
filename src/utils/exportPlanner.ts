@@ -25,6 +25,67 @@ export function makeEven(n: number): number {
   return rounded % 2 === 0 ? rounded : rounded + 1;
 }
 
+export const EXPORT_RESOLUTION_STEPS: ExportResolution[] = [
+  "240p",
+  "360p",
+  "480p",
+  "720p",
+  "1080p",
+  "2k",
+  "4k",
+  "8k",
+];
+
+export const EXPORT_FPS_STEPS: ExportFps[] = [24, 25, 30, 50, 60, 120];
+
+export const EXPORT_BITRATE_STEPS_MBPS = [2, 5, 10, 20, 50, 100, 150] as const;
+
+export function getResolutionLabel(res: ExportResolution): string {
+  switch (res) {
+    case "240p":
+      return "240p";
+    case "360p":
+      return "360p";
+    case "480p":
+      return "480p";
+    case "720p":
+      return "720p";
+    case "1080p":
+      return "1080p";
+    case "2k":
+      return "2K";
+    case "4k":
+      return "4K";
+    case "8k":
+      return "8K";
+    default:
+      return "اصلی";
+  }
+}
+
+export function getResolutionShortHint(res: ExportResolution): string {
+  switch (res) {
+    case "240p":
+      return "خیلی کم‌حجم · مناسب پیش‌نمایش و ارسال سریع";
+    case "360p":
+      return "حجم کم · مناسب اینترنت ضعیف و پیام‌رسان‌ها";
+    case "480p":
+      return "استاندارد سبک · مناسب شبکه‌های اجتماعی کم‌مصرف";
+    case "720p":
+      return "کیفیت HD · متعادل و بسیار روان";
+    case "1080p":
+      return "Full HD · بهترین گزینه برای یوتیوب و اینستاگرام";
+    case "2k":
+      return "2K QHD · شفافیت بالا برای مانیتور و یوتیوب";
+    case "4k":
+      return "4K Ultra HD · نهایت وضوح و جزئیات حرفه‌ای";
+    case "8k":
+      return "8K سینمایی · فوق‌العاده سنگین برای نمایشگرهای حرفه‌ای";
+    default:
+      return "هم‌تراز با ابعاد واقعی فایل ورودی";
+  }
+}
+
 export function computeOutputDimensions(
   aspectRatio: AspectRatio,
   resolution: ExportResolution,
@@ -37,12 +98,12 @@ export function computeOutputDimensions(
     // Match native resolution when aspect matches; otherwise crop to largest clean fit without downscaling quality
     if (Math.abs(srcRatio - targetRatio) < 0.08) {
       return {
-        width: makeEven(Math.min(3840, Math.max(320, sourceSize.width))),
-        height: makeEven(Math.min(3840, Math.max(320, sourceSize.height))),
+        width: makeEven(Math.min(7680, Math.max(240, sourceSize.width))),
+        height: makeEven(Math.min(7680, Math.max(240, sourceSize.height))),
       };
     }
-    const maxShort = Math.min(2160, Math.min(sourceSize.width, sourceSize.height));
-    const safeShort = Math.max(360, maxShort);
+    const maxShort = Math.min(4320, Math.min(sourceSize.width, sourceSize.height));
+    const safeShort = Math.max(240, maxShort);
     if (aspectRatio === "9:16") {
       return { width: makeEven(safeShort), height: makeEven((safeShort * 16) / 9) };
     }
@@ -53,7 +114,21 @@ export function computeOutputDimensions(
   }
 
   const shortSide =
-    resolution === "4k" ? 2160 : resolution === "1080p" || resolution === "source" ? 1080 : 720;
+    resolution === "8k"
+      ? 4320
+      : resolution === "4k"
+      ? 2160
+      : resolution === "2k"
+      ? 1440
+      : resolution === "1080p" || resolution === "source"
+      ? 1080
+      : resolution === "720p"
+      ? 720
+      : resolution === "480p"
+      ? 480
+      : resolution === "360p"
+      ? 360
+      : 240;
 
   if (aspectRatio === "9:16") {
     return {
@@ -72,7 +147,7 @@ export function computeOutputDimensions(
 
 export const HEVC_EFFICIENCY_FACTOR = 0.68; // ~32% bitrate savings vs H.264 at similar perceptual quality
 export const AUDIO_BITRATE_OPTIONS_KBPS = [96, 128, 160, 192, 256, 320] as const;
-export const TARGET_SIZE_OPTIONS_GB = [2, 4, 6, 8] as const;
+export const TARGET_SIZE_OPTIONS_GB = [2, 4, 6, 8, 16, 24] as const;
 
 export interface BitrateLimits {
   minAcceptableBps: number;
@@ -98,24 +173,57 @@ export interface ResolvedExportBitrates {
   recommendedCodec?: "h264" | "hevc";
 }
 
+export function getFpsBitrateFactor(fps: ExportFps): number {
+  switch (fps) {
+    case 24:
+      return 0.86;
+    case 25:
+      return 0.9;
+    case 30:
+      return 1.0;
+    case 50:
+      return 1.32;
+    case 60:
+      return 1.48;
+    case 120:
+      return 2.15;
+    default:
+      return 1.0;
+  }
+}
+
+export function getCodecEfficiencyFactor(
+  codec: "h264" | "hevc" | "vp9" | "av1" = "h264"
+): number {
+  switch (codec) {
+    case "hevc":
+      return HEVC_EFFICIENCY_FACTOR;
+    case "vp9":
+      return 0.7;
+    case "av1":
+      return 0.56;
+    default:
+      return 1.0;
+  }
+}
+
 export function getCodecBitrateLimits(
   width: number,
   height: number,
   fps: ExportFps,
-  codec: "h264" | "hevc" = "h264"
+  codec: "h264" | "hevc" | "vp9" | "av1" = "h264"
 ): BitrateLimits {
-  const pixels = Math.max(320 * 240, width * height);
-  // Per-frame efficiency factor (60fps benefits from stronger temporal prediction)
-  const fpsFactor = fps === 60 ? 1.48 : 1.0;
-  const codecFactor = codec === "hevc" ? HEVC_EFFICIENCY_FACTOR : 1.0;
+  const pixels = Math.max(240 * 240, width * height);
+  const fpsFactor = getFpsBitrateFactor(fps);
+  const codecFactor = getCodecEfficiencyFactor(codec);
   const rawMin = pixels * 30 * 0.045 * fpsFactor * codecFactor;
   const rawRec = pixels * 30 * 0.145 * fpsFactor * codecFactor;
   const rawMax = pixels * 30 * 0.48 * fpsFactor * codecFactor;
   const round100k = (v: number) => Math.max(300_000, Math.round(v / 100_000) * 100_000);
   return {
     minAcceptableBps: round100k(rawMin),
-    recommendedBps: round100k(rawRec),
-    maxUsefulBps: Math.min(120_000_000, round100k(rawMax)),
+    recommendedBps: Math.min(240_000_000, round100k(rawRec)),
+    maxUsefulBps: Math.min(240_000_000, round100k(rawMax)),
   };
 }
 
@@ -124,23 +232,43 @@ export function getRecommendedVideoBitrate(
   fps: ExportFps,
   quality: ExportQuality,
   sourceSize?: { width: number; height: number } | null,
-  codec: "h264" | "hevc" = "h264"
+  codec: "h264" | "hevc" | "vp9" | "av1" = "h264"
 ): number {
   const effectivePixels =
     resolution === "source" && sourceSize
       ? sourceSize.width * sourceSize.height
+      : resolution === "8k"
+      ? 7680 * 4320
       : resolution === "4k"
       ? 3840 * 2160
+      : resolution === "2k"
+      ? 2560 * 1440
       : resolution === "1080p" || resolution === "source"
       ? 1920 * 1080
-      : 1280 * 720;
+      : resolution === "720p"
+      ? 1280 * 720
+      : resolution === "480p"
+      ? 854 * 480
+      : resolution === "360p"
+      ? 640 * 360
+      : 426 * 240;
   const baseByPixels =
-    effectivePixels >= 3000 * 1800
+    effectivePixels >= 6000 * 3500
+      ? 68_000_000
+      : effectivePixels >= 3000 * 1800
       ? 24_000_000
+      : effectivePixels >= 2000 * 1100
+      ? 16_000_000
       : effectivePixels >= 1600 * 900
       ? 10_000_000
-      : 4_800_000;
-  const fpsFactor = fps === 60 ? 1.45 : 1.0;
+      : effectivePixels >= 1000 * 600
+      ? 4_800_000
+      : effectivePixels >= 700 * 400
+      ? 2_200_000
+      : effectivePixels >= 500 * 300
+      ? 1_200_000
+      : 650_000;
+  const fpsFactor = getFpsBitrateFactor(fps);
   const qualityFactor =
     quality === "source_match"
       ? 1.75
@@ -149,10 +277,13 @@ export function getRecommendedVideoBitrate(
       : quality === "high" || quality === "custom"
       ? 1.15
       : 0.78;
-  const codecFactor = codec === "hevc" ? HEVC_EFFICIENCY_FACTOR : 1.0;
+  const codecFactor = getCodecEfficiencyFactor(codec);
   return Math.max(
-    400_000,
-    Math.round((baseByPixels * fpsFactor * qualityFactor * codecFactor) / 100_000) * 100_000
+    300_000,
+    Math.min(
+      240_000_000,
+      Math.round((baseByPixels * fpsFactor * qualityFactor * codecFactor) / 100_000) * 100_000
+    )
   );
 }
 
@@ -185,7 +316,7 @@ export function resolveEffectiveExportBitrates(params: {
   resolution: ExportResolution;
   fps: ExportFps;
   quality: ExportQuality;
-  codec?: "auto" | "h264" | "hevc";
+  codec?: "auto" | "h264" | "hevc" | "vp9" | "av1";
   mode?: "quality" | "target_size";
   targetSizeGb?: number;
   customVideoBitrateMbps?: number;
@@ -194,12 +325,13 @@ export function resolveEffectiveExportBitrates(params: {
   sourceSize?: { width: number; height: number } | null;
 }): ResolvedExportBitrates {
   const safeDur = Math.max(0.5, Number.isFinite(params.durationSec) ? params.durationSec : 0.5);
-  const effectiveCodec: "h264" | "hevc" = params.codec === "hevc" ? "hevc" : "h264";
+  const rawCodec = params.codec === "hevc" ? "hevc" : params.codec === "vp9" ? "vp9" : params.codec === "av1" ? "av1" : "h264";
+  const effectiveCodec: "h264" | "hevc" = rawCodec === "hevc" || rawCodec === "av1" ? "hevc" : "h264";
   const mode = params.mode === "target_size" ? "target_size" : "quality";
   const audioBitrateBps = params.includeAudio
     ? Math.max(64_000, Math.min(320_000, (params.audioBitrateKbps ?? Math.round(getRecommendedAudioBitrate(params.quality) / 1000)) * 1000))
     : 0;
-  const limits = getCodecBitrateLimits(params.width, params.height, params.fps, effectiveCodec);
+  const limits = getCodecBitrateLimits(params.width, params.height, params.fps, rawCodec);
 
   if (mode === "quality") {
     const useCustom =
@@ -213,9 +345,9 @@ export function resolveEffectiveExportBitrates(params: {
           params.fps,
           params.quality,
           params.sourceSize,
-          effectiveCodec
+          rawCodec
         );
-    const videoBitrateBps = Math.max(300_000, Math.min(120_000_000, Math.round(rawVideoBps / 50_000) * 50_000));
+    const videoBitrateBps = Math.max(300_000, Math.min(240_000_000, Math.round(rawVideoBps / 50_000) * 50_000));
     const estimatedBytes = estimateExportSizeBytes(safeDur, videoBitrateBps, audioBitrateBps, params.includeAudio);
     let feasibility: TargetSizeFeasibility = "optimal";
     let warning: string | undefined;
@@ -254,12 +386,22 @@ export function resolveEffectiveExportBitrates(params: {
     params.includeAudio
   );
   const nearestGb = (bytes: number) =>
-    TARGET_SIZE_OPTIONS_GB.find((g) => g * 1024 * 1024 * 1024 >= bytes * 0.95) ?? 8;
+    TARGET_SIZE_OPTIONS_GB.find((g) => g * 1024 * 1024 * 1024 >= bytes * 0.95) ?? 24;
 
   if (rawVideoBps < limits.minAcceptableBps * 0.9) {
     const clampedBps = Math.max(300_000, Math.round(Math.max(rawVideoBps, limits.minAcceptableBps * 0.5) / 50_000) * 50_000);
     const recommendedResolution: ExportResolution =
-      params.resolution === "4k" ? "1080p" : params.resolution === "1080p" ? "720p" : "720p";
+      params.resolution === "8k"
+        ? "4k"
+        : params.resolution === "4k"
+        ? "2k"
+        : params.resolution === "2k"
+        ? "1080p"
+        : params.resolution === "1080p"
+        ? "720p"
+        : params.resolution === "720p"
+        ? "480p"
+        : "360p";
     const recGb = nearestGb(recommendedSizeForGoodQuality);
     return {
       mode,
@@ -616,6 +758,21 @@ export function verifyExportContainerHeader(
     return { valid: true, reason: "ساختار کانتینر MP4 معتبر است." };
   }
 
+  if (format === "gif") {
+    const sig = String.fromCharCode(
+      bytes[0],
+      bytes[1],
+      bytes[2],
+      bytes[3],
+      bytes[4],
+      bytes[5]
+    );
+    if (sig === "GIF89a" || sig === "GIF87a") {
+      return { valid: true, reason: "ساختار فایل انیمیشن GIF معتبر است." };
+    }
+    return { valid: false, reason: "هدر استاندارد GIF89a پیدا نشد." };
+  }
+
   // WebM EBML header magic bytes: 0x1A 0x45 0xDF 0xA3
   if (
     bytes[0] === 0x1a &&
@@ -845,14 +1002,17 @@ export function buildExportFilename(
   projectName: string,
   format: ExportFormat,
   resolution: ExportResolution,
-  codec?: "auto" | "h264" | "hevc"
+  codec?: "auto" | "h264" | "hevc" | "vp9" | "av1"
 ): string {
   const clean = (projectName || "tadvingar-edit")
     .trim()
     .replace(/[\\/:*?"<>|]+/g, "")
     .replace(/\s+/g, "-")
     .slice(0, 64);
-  const codecTag = codec === "hevc" ? "-hevc" : "";
+  const codecTag =
+    format !== "gif" && codec && codec !== "auto" && codec !== "h264"
+      ? `-${codec}`
+      : "";
   return `${clean || "tadvingar-edit"}-${resolution}${codecTag}.${format}`;
 }
 

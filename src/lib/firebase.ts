@@ -1,6 +1,7 @@
 import { initializeApp, getApps, getApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider } from "firebase/auth";
 import {
+  initializeFirestore,
   getFirestore,
   doc,
   getDocFromServer,
@@ -10,8 +11,24 @@ import firebaseConfig from "../../firebase-applet-config.json";
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
-// CRITICAL: Always pass the provisioned named database ID for Enterprise Edition Firestore
-export const db: Firestore = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+// CRITICAL: Always pass the provisioned named database ID for Enterprise Edition Firestore.
+// Auto-detect long polling prevents 10s WebChannel stalls behind VPNs, proxies, and iframes.
+function createDb(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalAutoDetectLongPolling: true,
+        ignoreUndefinedProperties: true,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db: Firestore = createDb();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
@@ -73,15 +90,22 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return false;
+  }
   try {
     await getDocFromServer(doc(db, "test", "connection"));
     return true;
   } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
     if (
-      error instanceof Error &&
-      error.message.includes("the client is offline")
+      msg.includes("the client is offline") ||
+      msg.includes("Could not reach Cloud Firestore backend") ||
+      msg.includes("unavailable")
     ) {
-      console.error("Please check your Firebase configuration (client offline).");
+      console.warn(
+        "Firestore backend unreachable right now; continuing in local offline mode."
+      );
       return false;
     }
     // Permission denied on default-deny test doc confirms live connectivity to Firestore

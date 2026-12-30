@@ -23,6 +23,7 @@ import {
   trimShortsCandidate,
 } from "../utils/shortsPlanner";
 import { postAiJson } from "../utils/aiClient";
+import { buildOfflineShortsCandidates, isOfflineOrQuotaError } from "../utils/offlineAiEngine";
 import { formatTime } from "../utils/time";
 
 interface AiShortsPanelProps {
@@ -120,6 +121,20 @@ export function AiShortsPanel({
     } catch (err: unknown) {
       if ((err as { name?: string })?.name === "AbortError") {
         setError("تحلیل شورتز توسط کاربر متوقف شد.");
+      } else if (isOfflineOrQuotaError(err)) {
+        const offlineList = buildOfflineShortsCandidates({
+          duration: safeDur,
+          count,
+          minDur,
+          maxDur,
+          segments,
+        });
+        onCandidatesChange(offlineList);
+        setSummary(
+          `${offlineList.length} ایده شورت با موتور هوشمند محلی (آفلاین · رایگان و نامحدود) آماده شد.`
+        );
+        setExpandedId(offlineList[0]?.id ?? null);
+        setError(null);
       } else {
         setError(
           err instanceof Error && err.message
