@@ -1,11 +1,14 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Check,
+  CheckCheck,
+  Copy,
   Download,
   Flame,
   Layers,
   Loader2,
   Play,
+  Repeat2,
   Scissors,
   Sparkles,
   Square,
@@ -15,6 +18,7 @@ import type {
   ChannelModeId,
   ShortsCandidate,
   TextOverlay,
+  TextStyleId,
   VideoSegment,
 } from "../types/editor";
 import {
@@ -24,7 +28,32 @@ import {
 } from "../utils/shortsPlanner";
 import { postAiJson } from "../utils/aiClient";
 import { buildOfflineShortsCandidates, isOfflineOrQuotaError } from "../utils/offlineAiEngine";
+import { loadWorkspaceDraft, patchWorkspaceDraft } from "../utils/workspaceAutosave";
 import { formatTime } from "../utils/time";
+
+type ShortsPlatformId = "youtube_shorts" | "instagram_reels" | "tiktok" | "motion_short";
+type CropFocusPreset = "center" | "top_face" | "left" | "right";
+
+const SHORTS_PLATFORMS: Array<{ id: ShortsPlatformId; label: string; min: number; max: number }> = [
+  { id: "youtube_shorts", label: "یوتیوب شورتز", min: 20, max: 58 },
+  { id: "instagram_reels", label: "ریلز اینستاگرام", min: 15, max: 45 },
+  { id: "tiktok", label: "تیک‌تاک", min: 15, max: 55 },
+  { id: "motion_short", label: "موشن شورت", min: 10, max: 35 },
+];
+
+const CAPTION_STYLES: Array<{ id: TextStyleId; label: string }> = [
+  { id: "bold_pop", label: "پانچ درشت" },
+  { id: "subtitle", label: "زیرنویس تمیز" },
+  { id: "neon_glow", label: "نئون" },
+  { id: "meme_top", label: "میم بالا" },
+];
+
+const CROP_PRESETS: Array<{ id: CropFocusPreset; label: string; x: number; y: number }> = [
+  { id: "center", label: "مرکز", x: 0.5, y: 0.5 },
+  { id: "top_face", label: "چهره بالا", x: 0.5, y: 0.3 },
+  { id: "right", label: "راست", x: 0.68, y: 0.45 },
+  { id: "left", label: "چپ", x: 0.32, y: 0.45 },
+];
 
 interface AiShortsPanelProps {
   duration: number;
@@ -55,17 +84,77 @@ export function AiShortsPanel({
   onExportShort,
   captureKeyframes,
 }: AiShortsPanelProps) {
-  const [count, setCount] = useState(4);
-  const [minDur, setMinDur] = useState(15);
-  const [maxDur, setMaxDur] = useState(50);
-  const [customPrompt, setCustomPrompt] = useState("");
+  const savedDraft = loadWorkspaceDraft().shorts;
+  const [count, setCount] = useState<number>(() => savedDraft?.count ?? 4);
+  const [minDur, setMinDur] = useState<number>(() => savedDraft?.minDur ?? 15);
+  const [maxDur, setMaxDur] = useState<number>(() => savedDraft?.maxDur ?? 50);
+  const [platform, setPlatform] = useState<ShortsPlatformId>(() => {
+    const p = savedDraft?.platform;
+    if (p === "youtube_shorts" || p === "instagram_reels" || p === "tiktok" || p === "motion_short") {
+      return p;
+    }
+    return "youtube_shorts";
+  });
+  const [captionStyle, setCaptionStyle] = useState<TextStyleId>(() => {
+    const s = savedDraft?.captionStyle;
+    if (s === "bold_pop" || s === "subtitle" || s === "neon_glow" || s === "meme_top") return s;
+    return "bold_pop";
+  });
+  const [cropFocusPreset, setCropFocusPreset] = useState<CropFocusPreset>(() => {
+    const c = savedDraft?.cropFocusPreset;
+    if (c === "center" || c === "top_face" || c === "left" || c === "right") return c;
+    return "center";
+  });
+  const [autoLoop, setAutoLoop] = useState<boolean>(() => savedDraft?.autoLoop ?? true);
+  const [includeCta, setIncludeCta] = useState<boolean>(() => savedDraft?.includeCta ?? true);
+  const [customPrompt, setCustomPrompt] = useState(() => savedDraft?.customPrompt || "");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  useEffect(() => {
+    patchWorkspaceDraft({
+      shorts: {
+        customPrompt,
+        count,
+        minDur,
+        maxDur,
+        platform,
+        captionStyle,
+        cropFocusPreset,
+        autoLoop,
+        includeCta,
+      },
+    });
+  }, [customPrompt, count, minDur, maxDur, platform, captionStyle, cropFocusPreset, autoLoop, includeCta]);
+
   const safeDur = Math.max(5, duration);
+  const activeCrop = CROP_PRESETS.find((c) => c.id === cropFocusPreset) || CROP_PRESETS[0];
+  const activePlatformMeta = SHORTS_PLATFORMS.find((p) => p.id === platform) || SHORTS_PLATFORMS[0];
+
+  const applyEnhancementsToCandidate = (cand: ShortsCandidate): ShortsCandidate => {
+    const enhancedCaptions = cand.captions.map((cap) => ({ ...cap, style: captionStyle }));
+    if (includeCta && !enhancedCaptions.some((c) => c.text.includes("سابسکرایب") || c.text.includes("فالو"))) {
+      enhancedCaptions.push({
+        timeOffset: Math.max(0, Number((cand.targetDuration - 2.6).toFixed(2))),
+        duration: 2.5,
+        text:
+          platform === "instagram_reels"
+            ? "اگه خوشت اومد سیو و فالو کن!"
+            : "برای پارت بعدی لایک و سابسکرایب کن!",
+        style: captionStyle,
+      });
+    }
+    return {
+      ...cand,
+      cropFocusX: activeCrop.x,
+      cropFocusY: activeCrop.y,
+      captions: enhancedCaptions,
+    };
+  };
 
   const handleGenerate = async () => {
     if (abortRef.current) abortRef.current.abort();
@@ -77,6 +166,15 @@ export function AiShortsPanel({
 
     try {
       const keyframes = captureKeyframes ? await captureKeyframes().catch(() => []) : [];
+      const enrichedPrompt = [
+        customPrompt.trim(),
+        `پلتفرم هدف: ${activePlatformMeta.label}.`,
+        autoLoop ? "پایان شورت طوری بسته شود که با شروعش لوپ جذاب بسازد." : "",
+        includeCta ? "در ۲.۵ ثانیه آخر یک دعوت به اقدام کوتاه و طبیعی اضافه کن." : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+
       const data = await postAiJson<{
         summary?: string;
         shorts?: Partial<ShortsCandidate>[];
@@ -88,7 +186,7 @@ export function AiShortsPanel({
           count,
           minDurationSec: minDur,
           maxDurationSec: maxDur,
-          customPrompt,
+          customPrompt: enrichedPrompt,
           preferredHook: injectedHookText || "",
           segments: segments.map((s) => ({
             start: s.start,
@@ -108,7 +206,9 @@ export function AiShortsPanel({
       );
       const list = Array.isArray(data?.shorts)
         ? data.shorts.map((raw: Partial<ShortsCandidate>, i: number) =>
-            normalizeShortsCandidate(raw, safeDur, i, Math.min(minDur, safeDur), Math.min(maxDur, safeDur))
+            applyEnhancementsToCandidate(
+              normalizeShortsCandidate(raw, safeDur, i, Math.min(minDur, safeDur), Math.min(maxDur, safeDur))
+            )
           )
         : [];
       if (list.length === 0) {
@@ -116,7 +216,7 @@ export function AiShortsPanel({
         return;
       }
       onCandidatesChange(list);
-      setSummary(String(data?.summary || `${list.length} ایده شورت آماده شد.`));
+      setSummary(String(data?.summary || `${list.length} ایده شورت برای ${activePlatformMeta.label} آماده شد.`));
       setExpandedId(list[0].id);
     } catch (err: unknown) {
       if ((err as { name?: string })?.name === "AbortError") {
@@ -128,10 +228,10 @@ export function AiShortsPanel({
           minDur,
           maxDur,
           segments,
-        });
+        }).map(applyEnhancementsToCandidate);
         onCandidatesChange(offlineList);
         setSummary(
-          `${offlineList.length} ایده شورت با موتور هوشمند محلی (آفلاین · رایگان و نامحدود) آماده شد.`
+          `${offlineList.length} ایده شورت با موتور هوشمند محلی (${activePlatformMeta.label}) آماده شد.`
         );
         setExpandedId(offlineList[0]?.id ?? null);
         setError(null);
@@ -150,6 +250,30 @@ export function AiShortsPanel({
 
   const handleStop = () => {
     abortRef.current?.abort();
+  };
+
+  const handleCopyShortPack = (item: ShortsCandidate) => {
+    const text = [
+      `عنوان: ${item.title}`,
+      `قلاب شروع: ${item.hookLine}`,
+      `بازه: ${formatTime(item.start)} تا ${formatTime(item.end)}`,
+      item.captions.length
+        ? `کپشن‌ها:\n${item.captions.map((c) => `- ${c.text}`).join("\n")}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    try {
+      void navigator.clipboard?.writeText(text);
+    } catch {
+      // ignore clipboard errors
+    }
+    setCopiedId(item.id);
+    window.setTimeout(() => setCopiedId((prev) => (prev === item.id ? null : prev)), 1800);
+  };
+
+  const handleApproveAll = () => {
+    onCandidatesChange(candidates.map((c) => ({ ...c, status: "approved" })));
   };
 
   const updateOne = (id: string, patch: (c: ShortsCandidate) => ShortsCandidate) => {
@@ -192,6 +316,32 @@ export function AiShortsPanel({
 
       {/* Generator Settings */}
       <div className="p-3 rounded-xl bg-[#141822] border border-white/[0.07] space-y-3">
+        {/* Platform Selector */}
+        <div className="space-y-1">
+          <span className="block text-[10px] font-semibold text-amber-200/80">پلتفرم مقصد</span>
+          <div className="grid grid-cols-2 gap-1.5">
+            {SHORTS_PLATFORMS.map((pl) => (
+              <button
+                key={pl.id}
+                type="button"
+                data-testid={`shorts-platform-${pl.id}`}
+                onClick={() => {
+                  setPlatform(pl.id);
+                  setMinDur(pl.min);
+                  setMaxDur(pl.max);
+                }}
+                className={`py-1.5 px-2 rounded-lg text-[10.5px] font-bold border cursor-pointer transition-colors ${
+                  platform === pl.id
+                    ? "bg-sky-500/20 border-sky-400 text-sky-100"
+                    : "bg-[#0F1219] border-white/[0.08] text-slate-400 hover:text-white"
+                }`}
+              >
+                {pl.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="grid grid-cols-3 gap-2">
           <label className="space-y-1">
             <span className="block text-[10px] text-slate-400">تعداد شورت</span>
@@ -229,6 +379,66 @@ export function AiShortsPanel({
               className="w-full px-2 py-1.5 rounded-lg bg-[#0F1219] border border-white/[0.08] text-xs text-slate-100 font-mono-num"
             />
           </label>
+        </div>
+
+        {/* Caption style & 9:16 crop preset */}
+        <div className="grid grid-cols-2 gap-2">
+          <label className="space-y-1">
+            <span className="block text-[10px] text-slate-400">سبک کپشن شورت</span>
+            <select
+              value={captionStyle}
+              onChange={(e) => setCaptionStyle(e.target.value as TextStyleId)}
+              className="w-full px-2 py-1.5 rounded-lg bg-[#0F1219] border border-white/[0.08] text-[11px] text-slate-100"
+            >
+              {CAPTION_STYLES.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {st.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span className="block text-[10px] text-slate-400">کادربندی ۹:۱۶</span>
+            <select
+              value={cropFocusPreset}
+              onChange={(e) => setCropFocusPreset(e.target.value as CropFocusPreset)}
+              className="w-full px-2 py-1.5 rounded-lg bg-[#0F1219] border border-white/[0.08] text-[11px] text-slate-100"
+            >
+              {CROP_PRESETS.map((cp) => (
+                <option key={cp.id} value={cp.id}>
+                  {cp.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        {/* Smart Shorts Enhancements */}
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => setAutoLoop((v) => !v)}
+            className={`inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg text-[10.5px] font-semibold border cursor-pointer ${
+              autoLoop
+                ? "bg-emerald-500/18 border-emerald-400/45 text-emerald-200"
+                : "bg-[#0F1219] border-white/[0.08] text-slate-400"
+            }`}
+          >
+            <Repeat2 className="w-3 h-3" />
+            لوپ جذاب پایان {autoLoop ? "✓" : ""}
+          </button>
+          <button
+            type="button"
+            onClick={() => setIncludeCta((v) => !v)}
+            className={`inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg text-[10.5px] font-semibold border cursor-pointer ${
+              includeCta
+                ? "bg-amber-500/18 border-amber-400/45 text-amber-200"
+                : "bg-[#0F1219] border-white/[0.08] text-slate-400"
+            }`}
+          >
+            <Flame className="w-3 h-3" />
+            دعوت به اقدام (CTA) {includeCta ? "✓" : ""}
+          </button>
         </div>
 
         <textarea
@@ -293,6 +503,19 @@ export function AiShortsPanel({
         </div>
       ) : (
         <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="font-bold text-slate-300">
+              پیشنهادها ({candidates.length})
+            </span>
+            <button
+              type="button"
+              onClick={handleApproveAll}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 font-semibold cursor-pointer"
+            >
+              <CheckCheck className="w-3.5 h-3.5" />
+              تأیید همه
+            </button>
+          </div>
           {candidates.map((item) => {
             const expanded = expandedId === item.id;
             return (
@@ -333,6 +556,18 @@ export function AiShortsPanel({
                     <p className="text-[11px] text-slate-300 leading-5">{item.reason}</p>
 
                     <label className="block space-y-1">
+                      <span className="text-[10px] text-slate-400">عنوان شورت</span>
+                      <input
+                        type="text"
+                        value={item.title}
+                        onChange={(e) =>
+                          updateOne(item.id, (c) => ({ ...c, title: e.target.value }))
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-[#0F1219] border border-white/[0.08] text-xs text-slate-100"
+                      />
+                    </label>
+
+                    <label className="block space-y-1">
                       <span className="text-[10px] text-slate-400">متن قلاب شروع شورت</span>
                       <input
                         type="text"
@@ -343,6 +578,15 @@ export function AiShortsPanel({
                         className="w-full px-2.5 py-1.5 rounded-lg bg-[#0F1219] border border-white/[0.08] text-xs text-slate-100"
                       />
                     </label>
+
+                    <button
+                      type="button"
+                      onClick={() => handleCopyShortPack(item)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-[10.5px] font-semibold text-amber-200 cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" />
+                      {copiedId === item.id ? "کپی شد ✓" : "کپی عنوان، قلاب و کپشن‌ها"}
+                    </button>
 
                     <div className="grid grid-cols-2 gap-2.5">
                       <div className="space-y-1">

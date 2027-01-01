@@ -118,6 +118,7 @@ describe("referenceLinks utilities", () => {
     assert.equal(resolveBlueprintMode(false, false), "topic_only");
     assert.equal(resolveBlueprintMode(true, false), "with_reference_link");
     assert.equal(resolveBlueprintMode(false, true), "with_reference_link");
+    assert.equal(resolveBlueprintMode(false, false, "no_idea"), "no_idea");
 
     assert.equal(inferSceneSectionType("hook", "شروع", 2, 6), "hook");
     assert.equal(inferSceneSectionType(undefined, "قلاب ۳ ثانیه اول", 1, 5), "hook");
@@ -131,5 +132,48 @@ describe("referenceLinks utilities", () => {
 
     assert.equal(SCENE_SECTION_META.hook.label, "قلاب (Hook)");
     assert.equal(SCENE_SECTION_META.cta.label, "جمع‌بندی و CTA");
+
+    const viralBp: ProductionBlueprint = {
+      id: "bp-viral",
+      createdAt: "2026-12-31T00:00:00Z",
+      mode: "no_idea",
+      formatCategory: "youtube_long",
+      equipmentItems: ["گوشی هوشمند", "میکروفون یقه‌ای"],
+      sourceTitle: "پیشنهاد وایرال",
+      goalTopic: "چالش کمدی",
+      title: "چالش خنده با رفیق",
+      conceptSummary: "شروع سریع",
+      targetAudience: "جوانان",
+      estimatedDuration: "12 دقیقه",
+      estimatedShootTime: "۶۰ دقیقه",
+      hookOptions: ["اگه بخندی باختی!"],
+      equipmentAndSetup: ["گوشی روی سه‌پایه"],
+      scenes: [],
+      filmingChecklist: ["تست صدا"],
+      viralTrendsInsight: {
+        summary: "چالش‌های دو نفره ترند هستند",
+        trendingFormats: ["پانچ‌لاین با تایمر"],
+        audienceTriggers: ["شرط‌بندی بامزه"],
+        adaptationTips: ["شروع مستقیم بدون مقدمه"],
+        sources: [{ title: "منبع", url: "https://example.com" }],
+      },
+      autoCutMarkers: [
+        { timeRange: "00:00 - 00:04", action: "زوم شوک", effectOrSfx: "whoosh", reason: "قلاب" },
+      ],
+      editingPlan: {
+        pacing: "تند",
+        transitions: "جامپ‌کات",
+        audioMusic: "بیت شاد",
+        colorMood: "زنده",
+        subtitlesFont: "وزیرمتن",
+      },
+      creativeUpgrades: ["شمارش امتیاز"],
+      editorAiPrompt: "این چالش کمدی را با ریتم تند تدوین کن.",
+      qaHistory: [],
+    };
+    const viralBridge = bridgeFromBlueprint(viralBp);
+    assert.match(viralBridge.platformLabel || "", /پیشنهاد وایرال/);
+    assert.match(viralBridge.promptTemplate, /زوم شوک/);
+    assert.ok(viralBridge.keyTechniques?.includes("پانچ‌لاین با تایمر"));
   });
 });

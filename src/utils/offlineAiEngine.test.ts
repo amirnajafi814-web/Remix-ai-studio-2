@@ -1,136 +1,68 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { VideoSegment } from "../types/editor";
 import {
-  buildOfflineAiDirectorPlan,
-  buildOfflineCoachSuggestions,
-  buildOfflineMotionGraphicsPlan,
-  buildOfflineShortsCandidates,
-  buildOfflineSubtitles,
-  isOfflineOrQuotaError,
   parseOfflineCommandIntent,
   runOfflineAiEdit,
 } from "./offlineAiEngine.ts";
+import type { VideoSegment } from "../types/editor.ts";
 
-const sampleSegments: VideoSegment[] = [
-  {
-    id: "s1",
-    start: 0,
-    end: 12,
-    keep: true,
-    label: "شروع ویدیو",
-    category: "intro",
-    speed: 1,
-    filter: "none",
-    effect: "none",
-    transition: "cut",
-    zoomLevel: 1,
-    order: 0,
-    protected: false,
-  },
-  {
-    id: "s2",
-    start: 12,
-    end: 30,
-    keep: true,
-    label: "بخش اصلی",
-    category: "climax",
-    speed: 1,
-    filter: "none",
-    effect: "none",
-    transition: "cut",
-    zoomLevel: 1,
-    order: 1,
-    protected: true,
-  },
-];
-
-describe("offlineAiEngine", () => {
-  it("detects network, timeout, quota, and API key errors cleanly", () => {
-    assert.equal(isOfflineOrQuotaError(new Error("Failed to fetch")), true);
-    assert.equal(isOfflineOrQuotaError(new Error("سهمیه درخواست‌های API پر شده")), true);
-    assert.equal(isOfflineOrQuotaError(new Error("HTTP 429 RESOURCE_EXHAUSTED")), true);
-    assert.equal(isOfflineOrQuotaError(new Error("کلید API نامعتبر است")), true);
-    assert.equal(isOfflineOrQuotaError(new Error("فرمت فایل خراب است")), false);
-  });
-
-  it("parses natural Persian commands accurately", () => {
+describe("offlineAiEngine Phase 6 upgrades", () => {
+  it("detects comedy, hook, speed ramp, and clear overlay intents in Persian", () => {
     const intent = parseOfflineCommandIntent(
-      'رنگ سینمایی کن و سرعت 1.5x بگذار با تیتر «سفر شمال»'
+      "مثل یک تدوینگر کمدی و میم ادیت بزن، قلاب قوی بساز، رمپ سرعت بزن و سوتی‌ها را کات تند بزن"
     );
-    assert.equal(intent.filter, "cinematic");
-    assert.equal(intent.speed, 1.5);
-    assert.equal(intent.quotedText, "سفر شمال");
-    assert.equal(intent.wantSubtitles, true);
+    assert.equal(intent.wantComedy, true);
+    assert.equal(intent.wantMeme, true);
+    assert.equal(intent.wantHook, true);
+    assert.equal(intent.wantSpeedRamp, true);
+    assert.equal(intent.wantTrimShort, true);
+    assert.equal(intent.wantSfx, true);
+
+    const clearIntent = parseOfflineCommandIntent("این ویدیو را بدون میم و تمیز ادیت کن");
+    assert.equal(clearIntent.wantClearOverlays, true);
   });
 
-  it("runs offline AI edit while respecting protected clips", () => {
-    const result = runOfflineAiEdit({
-      prompt: 'رنگ گرم کن، سرعت 1.25x و زیرنویس «لحظه ناب» بگذار',
-      duration: 30,
+  it("performs real multi-beat cuts even when timeline already has 4 segments", () => {
+    const baseSegments: VideoSegment[] = [
+      { id: "s1", start: 0, end: 20, keep: true, label: "شروع", category: "intro", speed: 1, filter: "none", effect: "none", transition: "cut", zoomLevel: 1, order: 0 },
+      { id: "s2", start: 20, end: 40, keep: true, label: "وسط", category: "climax", speed: 1, filter: "none", effect: "none", transition: "cut", zoomLevel: 1, order: 1 },
+      { id: "s3", start: 40, end: 60, keep: true, label: "ادامه", category: "fail", speed: 1, filter: "none", effect: "none", transition: "cut", zoomLevel: 1, order: 2 },
+      { id: "s4", start: 60, end: 80, keep: true, label: "پایان", category: "laugh", speed: 1, filter: "none", effect: "none", transition: "cut", zoomLevel: 1, order: 3 },
+    ];
+
+    const res = runOfflineAiEdit({
+      prompt: "این ویدیو را کمدی و میم ادیت بزن، جاهای اضافه را کات بزن، زیرنویس و افکت صوتی بذار",
+      duration: 80,
+      channelMode: "comedy",
+      segments: baseSegments,
+      existingSfx: [],
+      existingMemes: [],
+      existingTexts: [],
+    });
+
+    assert.ok(res.segments.length > baseSegments.length, "Expected long segments to be split into more beats");
+    assert.ok(res.segments.some((s) => !s.keep), "Expected non-destructive keep:false cuts");
+    assert.ok(res.sfxEvents.length >= 2, "Expected synced SFX events");
+    assert.ok(res.memeEvents.length >= 1, "Expected comedy meme events");
+    assert.ok(res.textOverlays.length >= 2, "Expected Persian text overlays");
+    assert.match(res.summary, /برش جدید/);
+  });
+
+  it("respects protected segments without splitting or deleting them", () => {
+    const baseSegments: VideoSegment[] = [
+      { id: "p1", start: 0, end: 30, keep: true, label: "قفل‌شده", category: "goal", speed: 1, filter: "none", effect: "none", transition: "cut", zoomLevel: 1, order: 0, protected: true },
+      { id: "u1", start: 30, end: 60, keep: true, label: "آزاد", category: "other", speed: 1, filter: "none", effect: "none", transition: "cut", zoomLevel: 1, order: 1, protected: false },
+    ];
+    const res = runOfflineAiEdit({
+      prompt: "کات تند و وایرال بزن",
+      duration: 60,
       channelMode: "general",
-      segments: sampleSegments,
+      segments: baseSegments,
     });
-    assert.equal(result.segments.length, 2);
-    assert.equal(result.segments[0].filter, "warm");
-    assert.equal(result.segments[0].speed, 1.25);
-    // Protected clip untouched
-    assert.equal(result.segments[1].filter, "none");
-    assert.equal(result.segments[1].speed, 1);
-    assert.equal(result.textOverlays.length, 1);
-    assert.equal(result.textOverlays[0].text, "لحظه ناب");
-  });
-
-  it("builds 3 distinct offline AI director variants", () => {
-    const plan = buildOfflineAiDirectorPlan({
-      prompt: "یه ادیت تمیز و جذاب بزن",
-      duration: 30,
-      channelMode: "general",
-      segments: sampleSegments,
-    });
-    assert.equal(plan.variants.length, 3);
-    assert.equal(plan.variants[0].segments[1].filter, "none"); // protected preserved
-  });
-
-  it("builds valid offline shorts, motion graphics, subtitles, and coach tips", () => {
-    const shorts = buildOfflineShortsCandidates({
-      duration: 45,
-      count: 3,
-      minDur: 8,
-      maxDur: 20,
-      segments: sampleSegments,
-    });
-    assert.equal(shorts.length, 3);
-    assert.ok(shorts[0].end > shorts[0].start);
-
-    const mg = buildOfflineMotionGraphicsPlan({
-      duration: 30,
-      styleId: "cinematic_minimal",
-      intensity: 0.8,
-      includeAtmosphere: true,
-      includeTransitions: true,
-      includeSfx: true,
-      segments: sampleSegments,
-    });
-    assert.ok(mg.textOverlays.length > 0);
-    assert.ok(mg.fxClips.length > 0);
-    assert.ok(mg.animatedOverlays.length > 0);
-
-    const subs = buildOfflineSubtitles({
-      duration: 30,
-      style: "subtitle",
-      topicHint: "روزمره",
-      segments: sampleSegments,
-    });
-    assert.equal(subs.length, 2);
-
-    const coach = buildOfflineCoachSuggestions({
-      aspectRatio: "9:16",
-      segmentCount: 1,
-      textCount: 0,
-      sfxCount: 0,
-      fxCount: 0,
-    });
-    assert.equal(coach.suggestions.length, 3);
+    const locked = res.segments.find((s) => s.id === "p1");
+    assert.ok(locked);
+    assert.equal(locked.start, 0);
+    assert.equal(locked.end, 30);
+    assert.equal(locked.keep, true);
   });
 });

@@ -29,13 +29,14 @@ import type {
   DissectionTargetOptions,
   SavedDissection,
 } from "../../shared/dissection";
-import { DEFAULT_SAMPLE_URL, extractYouTubeVideoId } from "../../shared/youtube";
+import { extractYouTubeVideoId } from "../../shared/youtube";
 import type { VideoMetadata } from "../../shared/youtube";
 import {
   DissectionAiPackagePanel,
   DissectionHumanReportPanel,
 } from "./DissectionReportPanels";
 import { postAiJson, postRawBinaryJson } from "../../utils/aiClient";
+import { loadWorkspaceDraft, patchWorkspaceDraft } from "../../utils/workspaceAutosave";
 import { YouTubePlayer } from "./YouTubePlayer";
 
 const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
@@ -68,7 +69,10 @@ export function DissectionView({
   onSendToEditor,
 }: DissectionViewProps) {
   const [source, setSource] = useState<"youtube" | "upload">("youtube");
-  const [urlInput, setUrlInput] = useState(DEFAULT_SAMPLE_URL);
+  const [urlInput, setUrlInput] = useState(() => loadWorkspaceDraft().tadvinBin?.dissectUrlInput || "");
+  useEffect(() => {
+    patchWorkspaceDraft({ tadvinBin: { dissectUrlInput: urlInput } });
+  }, [urlInput]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 

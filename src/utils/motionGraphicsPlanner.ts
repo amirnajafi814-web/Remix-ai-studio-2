@@ -20,7 +20,10 @@ export type MotionGraphicsStyleId =
   | "gaming_pulse"
   | "cinematic_minimal"
   | "news_lower_third"
-  | "neon_pop";
+  | "neon_pop"
+  | "3d_pop"
+  | "documentary_clean"
+  | "tutorial_callout";
 
 export interface MotionGraphicsStylePreset {
   id: MotionGraphicsStyleId;
@@ -78,6 +81,30 @@ export const MOTION_GRAPHICS_STYLES: MotionGraphicsStylePreset[] = [
     accentHex: "#F472B6",
     defaultPrompt:
       "افکت‌های شاد و نئونی با neon_glow و gradient_pop، فشفشه یا کاغذ رنگی سبک روی اوج ویدیو و ترنزیشن‌های چشم‌گیر fire_line/eclipse_expand بساز.",
+  },
+  {
+    id: "3d_pop",
+    label: "سه‌بعدی و شیشه‌ای",
+    shortDesc: "تیترهای عمق‌دار سه‌بعدی، شیشه مایع و سایه حرفه‌ای",
+    accentHex: "#A78BFA",
+    defaultPrompt:
+      "تیترهای فارسی با سبک liquid_glass، text_extrusion_3d و سایه عمیق همراه با چرخش flip_3d و ترنزیشن نرم بگذار.",
+  },
+  {
+    id: "documentary_clean",
+    label: "مستند و پادکست",
+    shortDesc: "نوار معرفی نرم، زیرنویس شیک و نشت نور آرام",
+    accentHex: "#38BDF8",
+    defaultPrompt:
+      "موشن‌گرافیک مستند و پادکستی بساز: تایپوگرافی خوانا، نوارهای lower_third، زوم بسیار آرام و افکت صوتی ملایم.",
+  },
+  {
+    id: "tutorial_callout",
+    label: "آموزشی و نکته‌گذاری",
+    shortDesc: "شمارنده مراحل، باکس نکته و تاکید روی کلمات کلیدی",
+    accentHex: "#2DD4BF",
+    defaultPrompt:
+      "تیترهای شماره‌دار مراحل آموزش با glass_card، تاکید کلمه به کلمه word_by_word و پاپ نرم برای هر نکته مهم بگذار.",
   },
 ];
 

@@ -53,17 +53,17 @@ export interface ModelCandidate {
 
 // Verified active models for multimodal YouTube URLs & deep Persian editing reasoning
 export const MULTIMODAL_MODEL_CANDIDATES: ModelCandidate[] = [
-  { model: "gemini-3.5-flash-lite", thinkingLevel: "low" },
-  { model: "gemini-helium", thinkingLevel: "low" },
-];
-
-export const STUDIO_REASONING_CANDIDATES: ModelCandidate[] = [
   { model: "gemini-helium", thinkingLevel: "medium" },
   { model: "gemini-3.5-flash-lite", thinkingLevel: "low" },
 ];
 
+export const STUDIO_REASONING_CANDIDATES: ModelCandidate[] = [
+  { model: "gemini-helium", thinkingLevel: "high" },
+  { model: "gemini-3.5-flash-lite", thinkingLevel: "medium" },
+];
+
 export const STUDIO_FAST_CANDIDATES: ModelCandidate[] = [
-  { model: "gemini-helium", thinkingLevel: "low" },
+  { model: "gemini-helium", thinkingLevel: "medium" },
   { model: "gemini-3.5-flash-lite", thinkingLevel: "low" },
 ];
 
@@ -984,6 +984,7 @@ export function registerTadvinBinRoutes(app: express.Express, ai: GoogleGenAI) {
     const title = typeof req.body?.title === "string" ? req.body.title.slice(0, 200) : "ویدیوی بررسی‌شده";
     const report = req.body?.report as StructuredAnalysisReport | undefined;
     const userGoal = typeof req.body?.userGoal === "string" ? req.body.userGoal.slice(0, 1200) : "";
+    const castContext = typeof req.body?.castContext === "string" ? req.body.castContext.trim().slice(0, 3500) : "";
     if (!report || report.kind !== "structured") {
       res.status(400).json({ error: "برای ساخت نقشه تدوین، یک گزارش ساختاریافته معتبر لازم است." });
       return;
@@ -995,11 +996,13 @@ export function registerTadvinBinRoutes(app: express.Express, ai: GoogleGenAI) {
         label: "tb-blueprint",
         candidates: STUDIO_REASONING_CANDIDATES,
         system_instruction:
-          "تو یک کارگردان پس‌تولید و تدوینگر ارشد هستی. فقط بر اساس شواهد موجود در گزارش تحلیل، یک نقشه اجرایی بسیار دقیق و عملی به فارسی بساز تا تدوینگر یا استودیوی «تدوینگر» بتواند آن را اجرا کند. هرجا داده واقعی ناقص است در assumptionsAndLimits صادقانه قید کن.",
+          "تو یک کارگردان پس‌تولید و تدوینگر ارشد هستی. فقط بر اساس شواهد موجود در گزارش تحلیل، یک نقشه اجرایی بسیار دقیق و عملی به فارسی بساز تا تدوینگر یا استودیوی «تدوینگر» بتواند آن را اجرا کند. هرجا پروفایل افراد حاضر ارائه شده، نقشه را دقیقاً متناسب با شخصیت، اخلاق، شوخی‌ها و پویایی بین همان افراد شخصی‌سازی کن. هرجا داده واقعی ناقص است در assumptionsAndLimits صادقانه قید کن.",
         input: [
           {
             type: "text",
             text: `گزارش تحلیل واقعی ویدیو:\n${digest}\n${
+              castContext ? `\n${castContext}\n` : ""
+            }${
               userGoal.trim() ? `\nهدف کاربر برای این نسخه:\n${userGoal.trim()}\n` : ""
             }\nنقشه اجرایی تدوین را با ترتیب صحنه‌ها (حداقل ۶ تا ۱۰ صحنه)، زمان تقریبی، کات‌ها و کادربندی، زوم‌ها و ترنزیشن‌ها، متن و زیرنویس، تصاویر مکمل/میم‌ها، افکت‌های صوتی، موسیقی و ریتم، دستور اجرای دقیق، نتیجه مورد انتظار، اولویت، وابستگی مراحل (dependsOn) و ترتیب کلی اجرا (executionOrder) بساز.`,
           },
@@ -1030,6 +1033,8 @@ export function registerTadvinBinRoutes(app: express.Express, ai: GoogleGenAI) {
     const blueprint = req.body?.blueprint;
     const customDirection =
       typeof req.body?.customDirection === "string" ? req.body.customDirection.slice(0, 1200) : "";
+    const castContext =
+      typeof req.body?.castContext === "string" ? req.body.castContext.trim().slice(0, 3500) : "";
     if (!report || report.kind !== "structured") {
       res.status(400).json({ error: "برای تولید پرامپت‌ها، یک گزارش ساختاریافته معتبر لازم است." });
       return;
@@ -1042,11 +1047,13 @@ export function registerTadvinBinRoutes(app: express.Express, ai: GoogleGenAI) {
         label: "tb-prompts",
         candidates: STUDIO_REASONING_CANDIDATES,
         system_instruction:
-          "تو متخصص مهندسی پرامپت برای ابزارهای تدوین ویدیو و هوش مصنوعی (از جمله استودیوی تدوینگر، کپ‌کات و پریمیر) هستی. پرامپت‌های واضح، مستقیم، اجرایی و قابل کپی بساز.",
+          "تو متخصص مهندسی پرامپت برای ابزارهای تدوین ویدیو و هوش مصنوعی (از جمله استودیوی تدوینگر، کپ‌کات و پریمیر) هستی. پرامپت‌های واضح، مستقیم، اجرایی و قابل کپی بساز. اگر پروفایل افراد حاضر ارسال شده باشد، لحن، دیالوگ‌ها، سبک ضبط و پیشنهادهای تدوین هر پرامپت را دقیقاً با خصوصیات اخلاقی و رفتاری همان افراد هماهنگ کن.",
         input: [
           {
             type: "text",
             text: `گزارش تحلیل:\n${digest}${blueprintText}${
+              castContext ? `\n\n${castContext}` : ""
+            }${
               customDirection.trim() ? `\nجهت‌دهی دلخواه کاربر: ${customDirection.trim()}` : ""
             }\n\nپک کامل پرامپت‌های اجرایی را دقیقاً با این فیلدها تولید کن:
 1. styleMasterPrompt: پرامپت جامع برای ساخت ویدیوی مشابه از نظر سبک و ریتم (مناسب ارسال به استودیوی تدوینگر)

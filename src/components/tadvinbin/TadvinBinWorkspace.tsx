@@ -13,13 +13,13 @@ import {
   ScanSearch,
   Sparkles,
   Upload,
+  Users,
   Wand2,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ANALYSIS_MODE_META,
-  DEFAULT_SAMPLE_URL,
   extractYouTubeVideoId,
 } from "../../shared/youtube";
 import type {
@@ -45,11 +45,15 @@ import { ProductionGuideView, type GuideSourceContext } from "./ProductionGuideV
 import { ReferenceLinksView } from "./ReferenceLinksView";
 import { ReportsHubView } from "./ReportsHubView";
 import { postAiJson, postRawBinaryJson } from "../../utils/aiClient";
+import { loadWorkspaceDraft, patchWorkspaceDraft } from "../../utils/workspaceAutosave";
 import type { ActiveStyleBridge } from "../../utils/referenceLinks";
 import { YouTubePlayer } from "./YouTubePlayer";
+import { CastProfilesPanel } from "../CastProfilesPanel";
+import type { CastProfileGroup } from "../../utils/castProfiles";
 
 export type TadvinBinTab =
   | "analyze"
+  | "cast"
   | "references"
   | "guide"
   | "dissect"
@@ -174,6 +178,13 @@ interface TadvinBinWorkspaceProps {
   embedded?: boolean;
   activeStyleBridge?: ActiveStyleBridge | null;
   onSetActiveStyleBridge?: (bridge: ActiveStyleBridge | null) => void;
+  castGroups?: CastProfileGroup[];
+  activeCastGroupId?: string | null;
+  activeCastPersonIds?: string[];
+  castContext?: string;
+  onAddOrUpdateCastGroup?: (group: CastProfileGroup, activate?: boolean) => void;
+  onDeleteCastGroup?: (groupId: string) => void;
+  onSelectActiveCast?: (groupId: string | null, personIds: string[]) => void;
 }
 
 export function TadvinBinWorkspace({
@@ -183,8 +194,33 @@ export function TadvinBinWorkspace({
   embedded = false,
   activeStyleBridge = null,
   onSetActiveStyleBridge,
+  castGroups = [],
+  activeCastGroupId = null,
+  activeCastPersonIds = [],
+  castContext = "",
+  onAddOrUpdateCastGroup,
+  onDeleteCastGroup,
+  onSelectActiveCast,
 }: TadvinBinWorkspaceProps) {
-  const [activeTab, setActiveTab] = useState<TadvinBinTab>(initialTab);
+  const [activeTab, setActiveTab] = useState<TadvinBinTab>(() => {
+    const savedTab = loadWorkspaceDraft().tadvinBin?.activeTab as TadvinBinTab | undefined;
+    const valid: TadvinBinTab[] = [
+      "analyze",
+      "cast",
+      "references",
+      "guide",
+      "dissect",
+      "prompts",
+      "compare",
+      "reports",
+      "history",
+    ];
+    return initialTab !== "analyze"
+      ? initialTab
+      : savedTab && valid.includes(savedTab)
+      ? savedTab
+      : initialTab;
+  });
   const [guideInitialContext, setGuideInitialContext] = useState<GuideSourceContext | null>(null);
   const [history, setHistory] = useState<SavedAnalysis[]>(() =>
     loadJsonArray<SavedAnalysis>(STORAGE_KEY)
@@ -199,15 +235,20 @@ export function TadvinBinWorkspace({
     loadJsonArray<SavedDissection>(DISSECTIONS_STORAGE_KEY)
   );
 
-  // Source & analysis controls
-  const [source, setSource] = useState<"youtube" | "upload">("youtube");
-  const [urlInput, setUrlInput] = useState(DEFAULT_SAMPLE_URL);
+  // Source & analysis controls (restored automatically after close/reload)
+  const [source, setSource] = useState<"youtube" | "upload">(() => {
+    const s = loadWorkspaceDraft().tadvinBin?.source;
+    return s === "upload" ? "upload" : "youtube";
+  });
+  const [urlInput, setUrlInput] = useState(() => loadWorkspaceDraft().tadvinBin?.urlInput || "");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [mode, setMode] = useState<AnalysisMode>("editing_review");
-  const [focusPrompt, setFocusPrompt] = useState("");
-  const [startTime, setStartTime] = useState("");
-  const [endTime, setEndTime] = useState("");
+  const [focusPrompt, setFocusPrompt] = useState(
+    () => loadWorkspaceDraft().tadvinBin?.focusPrompt || ""
+  );
+  const [startTime, setStartTime] = useState(() => loadWorkspaceDraft().tadvinBin?.startTime || "");
+  const [endTime, setEndTime] = useState(() => loadWorkspaceDraft().tadvinBin?.endTime || "");
 
   // Active report & async state
   const [activeAnalysisId, setActiveAnalysisId] = useState<string | null>(
@@ -229,6 +270,19 @@ export function TadvinBinWorkspace({
   useEffect(() => saveJsonArray(PROJECTS_STORAGE_KEY, projects, 30), [projects]);
   useEffect(() => saveJsonArray(COMPARISONS_STORAGE_KEY, comparisons, 30), [comparisons]);
   useEffect(() => saveJsonArray(DISSECTIONS_STORAGE_KEY, dissections, 25), [dissections]);
+
+  useEffect(() => {
+    patchWorkspaceDraft({
+      tadvinBin: {
+        activeTab,
+        source,
+        urlInput,
+        focusPrompt,
+        startTime,
+        endTime,
+      },
+    });
+  }, [activeTab, source, urlInput, focusPrompt, startTime, endTime]);
 
   useEffect(() => {
     if (!isAnalyzing) {
@@ -397,6 +451,7 @@ export function TadvinBinWorkspace({
           title: activeAnalysis.metadata.title,
           report: activeAnalysis.report,
           userGoal: goal,
+          castContext,
         },
         { timeoutMs: 110_000, contextLabel: "تولید نقشه تدوین" }
       );
@@ -420,6 +475,7 @@ export function TadvinBinWorkspace({
     badge?: number;
   }> = [
     { id: "analyze", label: "تحلیلگر", icon: ScanSearch },
+    { id: "cast", label: "شناخت افراد", icon: Users, badge: castGroups.length || undefined },
     { id: "references", label: "لینک‌های مرجع", icon: Link2 },
     { id: "guide", label: "راهنمای تولید", icon: BookOpenCheck },
     { id: "dissect", label: "کالبدشکافی", icon: Microscope, badge: dissections.length || undefined },
@@ -552,8 +608,8 @@ export function TadvinBinWorkspace({
       )}
 
       {/* Main Scrollable Content */}
-      <main className="flex-1 overflow-y-auto px-3 sm:px-6 py-5">
-        <div className="max-w-7xl mx-auto animate-view-in">
+      <main className="flex-1 overflow-y-auto px-2 sm:px-3.5 py-3">
+        <div className="max-w-full mx-auto animate-view-in">
           {activeTab === "analyze" && (
             <div className="space-y-6">
               {/* Source & Analysis Launcher */}
@@ -822,6 +878,27 @@ export function TadvinBinWorkspace({
             </div>
           )}
 
+          {activeTab === "cast" && (
+            <CastProfilesPanel
+              groups={castGroups}
+              activeGroupId={activeCastGroupId}
+              activePersonIds={activeCastPersonIds}
+              onAddOrUpdateGroup={(g, activate) => onAddOrUpdateCastGroup?.(g, activate)}
+              onDeleteGroup={(id) => onDeleteCastGroup?.(id)}
+              onSelectActive={(gid, pids) => onSelectActiveCast?.(gid, pids)}
+              onSendPromptToEditor={(prompt) => handleSendToEditor(prompt)}
+              onSendToGuide={(prompt, sourceUrl, title) => {
+                setGuideInitialContext({
+                  sourceTitle: title || "گروه افراد",
+                  sourceUrl,
+                  styleContext: prompt,
+                });
+                setActiveTab("guide");
+              }}
+              onNotify={showNotice}
+            />
+          )}
+
           {activeTab === "references" && (
             <ReferenceLinksView
               activeStyleBridge={activeStyleBridge}
@@ -844,6 +921,7 @@ export function TadvinBinWorkspace({
               initialContext={guideInitialContext}
               onClearInitialContext={() => setGuideInitialContext(null)}
               activeStyleBridge={activeStyleBridge}
+              castContext={castContext}
               onSetActiveStyleBridge={(bridge) => onSetActiveStyleBridge?.(bridge)}
               onSendPromptToEditor={handleSendToEditor}
               onNotify={showNotice}
@@ -883,6 +961,7 @@ export function TadvinBinWorkspace({
               }}
               onStartNew={() => setActiveTab("analyze")}
               onSendToEditor={handleSendToEditor}
+              castContext={castContext}
             />
           )}
 

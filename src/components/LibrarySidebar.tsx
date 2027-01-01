@@ -18,6 +18,7 @@ import {
   Trophy,
   Type,
   Upload,
+  Users,
   Wand2,
   Wifi,
   WifiOff,
@@ -91,10 +92,15 @@ import { HookRetentionPanel } from "./HookRetentionPanel";
 import { ProToolsPanel } from "./ProToolsPanel";
 import { SpeedRampEditor } from "./SpeedRampEditor";
 import { AiCoachCard, StyleBridgeBanner } from "./AiCoachCard";
+import { AiSpecialistsPanel } from "./AiSpecialistsPanel";
+import { CastProfilesPanel } from "./CastProfilesPanel";
 import type { MotionGraphicsPlan } from "../utils/motionGraphicsPlanner";
 import type { ActiveStyleBridge } from "../utils/referenceLinks";
+import type { CastProfileGroup } from "../utils/castProfiles";
+import type { SpecialistSoundCue } from "../utils/aiSpecialists";
+import { loadWorkspaceDraft, patchWorkspaceDraft } from "../utils/workspaceAutosave";
 
-export type SidebarTab = "ai" | "motion" | "shorts" | "retention" | "facecam" | "subtitles" | "tools";
+export type SidebarTab = "ai" | "motion" | "shorts" | "retention" | "cast" | "facecam" | "subtitles" | "tools";
 export type ToolSubTab = "presets" | "pro" | "aevfx" | "fx" | "track" | "speed" | "sfx" | "meme";
 
 interface LibrarySidebarProps {
@@ -254,6 +260,16 @@ interface LibrarySidebarProps {
   fxCount?: number;
   memeCount?: number;
   sfxCount?: number;
+  // Multi-person cast & behavioral profiling + AI specialists
+  castGroups?: CastProfileGroup[];
+  activeCastGroupId?: string | null;
+  activeCastPersonIds?: string[];
+  castContext?: string;
+  onAddOrUpdateCastGroup?: (group: CastProfileGroup, activate?: boolean) => void;
+  onDeleteCastGroup?: (groupId: string) => void;
+  onSelectActiveCast?: (groupId: string | null, personIds: string[]) => void;
+  onApplySpecialistSoundCues?: (cues: SpecialistSoundCue[]) => void;
+  onNotify?: (msg: string) => void;
 }
 
 const ROLE_LABELS: Record<PhotoAssetRole, string> = {
@@ -384,13 +400,27 @@ export function LibrarySidebar({
   fxCount = 0,
   memeCount = 0,
   sfxCount = 0,
+  castGroups = [],
+  activeCastGroupId = null,
+  activeCastPersonIds = [],
+  castContext = "",
+  onAddOrUpdateCastGroup,
+  onDeleteCastGroup,
+  onSelectActiveCast,
+  onApplySpecialistSoundCues,
+  onNotify,
 }: LibrarySidebarProps) {
   const isOnline = useOnlineStatus();
   const modeConfig = getChannelModeConfig(channelMode);
-  const [aiText, setAiText] = useState("");
-  const [selectedPriorities, setSelectedPriorities] = useState<string[]>(
-    () => modeConfig.defaultSelectedPriorities
-  );
+  const [aiText, setAiText] = useState(() => loadWorkspaceDraft().aiPromptDraft || "");
+  const [selectedPriorities, setSelectedPriorities] = useState<string[]>(() => {
+    const saved = loadWorkspaceDraft().selectedPriorities;
+    return saved && saved.length > 0 ? saved : modeConfig.defaultSelectedPriorities;
+  });
+
+  useEffect(() => {
+    patchWorkspaceDraft({ aiPromptDraft: aiText, selectedPriorities });
+  }, [aiText, selectedPriorities]);
   const [toolSubTab, setToolSubTab] = useState<ToolSubTab>("presets");
   const [memeFilter, setMemeFilter] = useState<
     | "all"
@@ -473,6 +503,7 @@ export function LibrarySidebar({
     { id: "motion", label: "موشن", icon: Sparkles },
     { id: "shorts", label: "شورتز", icon: Scissors },
     { id: "retention", label: "قلاب", icon: Flame },
+    { id: "cast", label: "افراد", icon: Users },
     { id: "facecam", label: "فیس‌کم", icon: Camera },
     { id: "subtitles", label: "متن", icon: Subtitles },
     { id: "tools", label: "ابزارها", icon: Sparkles },
@@ -544,7 +575,7 @@ export function LibrarySidebar({
   return (
     <aside className="w-full lg:w-[360px] shrink-0 flex flex-col bg-[#11141B] lg:border-l border-white/[0.07] min-h-0 h-full overflow-hidden">
       {!hideTabs && (
-        <div className="grid grid-cols-6 gap-0.5 p-1.5 border-b border-white/[0.07] shrink-0 bg-[#140F0D]">
+        <div className="flex items-center gap-0.5 overflow-x-auto p-1.5 border-b border-white/[0.07] shrink-0 bg-[#140F0D]">
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -553,7 +584,7 @@ export function LibrarySidebar({
                 key={tab.id}
                 type="button"
                 onClick={() => onChangeTab(tab.id)}
-                className={`flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-md text-[11px] font-medium studio-tool-btn whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? "bg-amber-500/15 text-amber-400"
                     : "text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]"
@@ -567,7 +598,7 @@ export function LibrarySidebar({
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-5 min-h-0">
+      <div key={activeTab} className="flex-1 overflow-y-auto p-4 space-y-5 min-h-0 studio-panel-enter">
         {activeTab === "ai" && (
           <>
             {/* Transparent AI engine mode indicator (online Gemini vs free unlimited offline local engine) */}
@@ -990,6 +1021,17 @@ export function LibrarySidebar({
               onUseSuggestion={(prompt) => setAiText(prompt)}
             />
 
+            {/* 4 Specialized AI Assistants (Title/Thumbnail, Script/Caption, SEO/Chapters, Sound/Pacing) */}
+            <AiSpecialistsPanel
+              projectName={projectName}
+              duration={duration}
+              channelMode={channelMode}
+              segments={segments}
+              castContext={castContext}
+              onUsePrompt={(prompt) => setAiText(prompt)}
+              onApplySoundCues={onApplySpecialistSoundCues}
+            />
+
             {aiHistory.length > 0 && (
               <div className="space-y-2 pt-4 border-t border-white/[0.07]">
                 <h3 className="text-xs font-semibold text-slate-300">
@@ -1058,6 +1100,23 @@ export function LibrarySidebar({
             onApplyDropFix={(d) => onApplyDropFix?.(d)}
             onJumpToTime={(t) => onSeekTo?.(t)}
             captureKeyframes={captureKeyframes}
+          />
+        )}
+
+        {activeTab === "cast" && (
+          <CastProfilesPanel
+            groups={castGroups}
+            activeGroupId={activeCastGroupId}
+            activePersonIds={activeCastPersonIds}
+            compact
+            onAddOrUpdateGroup={(group, activate) => onAddOrUpdateCastGroup?.(group, activate)}
+            onDeleteGroup={(id) => onDeleteCastGroup?.(id)}
+            onSelectActive={(gid, pids) => onSelectActiveCast?.(gid, pids)}
+            onSendPromptToEditor={(prompt) => {
+              onChangeTab("ai");
+              setAiText(prompt);
+            }}
+            onNotify={onNotify}
           />
         )}
 
@@ -1918,7 +1977,7 @@ export function LibrarySidebar({
                   key={sub.id}
                   type="button"
                   onClick={() => setToolSubTab(sub.id)}
-                  className={`py-2 px-1 text-[10px] font-medium rounded-md cursor-pointer transition-colors truncate ${
+                  className={`py-2 px-1 text-[10px] font-medium rounded-md cursor-pointer studio-tool-btn truncate ${
                     toolSubTab === sub.id
                       ? "bg-amber-500 text-[#0E0B0A] font-semibold"
                       : "text-slate-400 hover:text-slate-100"
@@ -1929,6 +1988,7 @@ export function LibrarySidebar({
               ))}
             </div>
 
+            <div key={toolSubTab} className="space-y-4 studio-panel-enter">
             {toolSubTab === "presets" && onApplyStylePreset && (
               <CreativePresetsPanel
                 hasActiveSegment={Boolean(activeSegment)}
@@ -3320,6 +3380,7 @@ export function LibrarySidebar({
                 </div>
               </div>
             )}
+            </div>
           </div>
         )}
       </div>

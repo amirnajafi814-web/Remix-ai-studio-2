@@ -172,10 +172,53 @@ export interface ProductionScene {
   aiEditTip?: string;
 }
 
+export type BlueprintPlannerMode = "no_idea" | "topic_only" | "with_reference_link";
+export type BlueprintFormatCategory = "youtube_long" | "short_video";
+
+export interface BlueprintIdeaConcept {
+  title: string;
+  format: string;
+  angle: string;
+  hookPreview: string;
+  whyTrending: string;
+  viralScore: number;
+  suggestedDuration: string;
+}
+
+export interface BlueprintViralTrendsInsight {
+  summary: string;
+  trendingFormats: string[];
+  audienceTriggers: string[];
+  adaptationTips: string[];
+  sources?: Array<{ title: string; url: string }>;
+}
+
+export interface BlueprintTitleThumbIdea {
+  title: string;
+  coverText: string;
+  visualConcept: string;
+}
+
+export interface BlueprintAutoCutMarker {
+  timeRange: string;
+  action: string;
+  effectOrSfx: string;
+  reason: string;
+}
+
+export interface BlueprintSeoPack {
+  descriptionHook: string;
+  keywords: string[];
+  hashtags: string[];
+  chapters: string[];
+}
+
 export interface ProductionBlueprint {
   id: string;
   createdAt: string;
-  mode?: "topic_only" | "with_reference_link";
+  mode?: BlueprintPlannerMode;
+  formatCategory?: BlueprintFormatCategory;
+  equipmentItems?: string[];
   referencePlatform?: ReferencePlatform;
   referenceBasis?: "video_direct" | "metadata_and_notes" | "notes_only" | "topic_only";
   referenceAccessNote?: string;
@@ -202,6 +245,13 @@ export interface ProductionBlueprint {
     subtitlesFont: string;
   };
   creativeUpgrades: string[];
+  ideaConcepts?: BlueprintIdeaConcept[];
+  viralTrendsInsight?: BlueprintViralTrendsInsight;
+  titleAndThumbnailIdeas?: BlueprintTitleThumbIdea[];
+  seoAndHashtags?: BlueprintSeoPack;
+  brollAndShotList?: string[];
+  autoCutMarkers?: BlueprintAutoCutMarker[];
+  castPersonalizationNotes?: string[];
   editorAiPrompt: string;
   qaHistory: Array<{
     id: string;
@@ -213,8 +263,10 @@ export interface ProductionBlueprint {
 
 export function resolveBlueprintMode(
   hasReferenceUrl: boolean,
-  hasStyleContext: boolean
-): "topic_only" | "with_reference_link" {
+  hasStyleContext: boolean,
+  requestedMode?: BlueprintPlannerMode
+): BlueprintPlannerMode {
+  if (requestedMode === "no_idea") return "no_idea";
   return hasReferenceUrl || hasStyleContext ? "with_reference_link" : "topic_only";
 }
 
@@ -392,7 +444,20 @@ export function bridgeFromBlueprint(bp: ProductionBlueprint): ActiveStyleBridge 
     ...bp.creativeUpgrades.slice(0, 3),
     ...(bp.audienceRetentionTips ?? []).slice(0, 2),
     ...(bp.aiEditPrepTips ?? []).slice(0, 1),
+    ...(bp.viralTrendsInsight?.trendingFormats ?? []).slice(0, 2),
   ].filter(Boolean);
+
+  const markerBlock =
+    bp.autoCutMarkers && bp.autoCutMarkers.length > 0
+      ? `\n\nنقاط برش و افکت پیشنهادی تدوین‌بین:\n${bp.autoCutMarkers
+          .slice(0, 12)
+          .map(
+            (m) =>
+              `- [${m.timeRange}] ${m.action} | افکت/صدا: ${m.effectOrSfx}${m.reason ? ` (${m.reason})` : ""}`
+          )
+          .join("\n")}`
+      : "";
+
   return {
     id: `bridge-bp-${bp.id}`,
     sourceKind: "blueprint",
@@ -400,6 +465,8 @@ export function bridgeFromBlueprint(bp: ProductionBlueprint): ActiveStyleBridge 
     platformLabel:
       bp.mode === "with_reference_link" && bp.referencePlatform
         ? `راهنمای تولید · ${PLATFORM_META[bp.referencePlatform].label}`
+        : bp.mode === "no_idea"
+        ? "پیشنهاد وایرال تدوین‌بین"
         : "راهنمای تولید تدوین‌بین",
     summary: bp.conceptSummary,
     hookStyle: bp.hookOptions[0] || "",
@@ -407,8 +474,8 @@ export function bridgeFromBlueprint(bp: ProductionBlueprint): ActiveStyleBridge 
     audioAndSfx: bp.editingPlan.audioMusic,
     textStyle: bp.editingPlan.subtitlesFont,
     colorMood: bp.editingPlan.colorMood,
-    keyTechniques: combinedTechniques.slice(0, 6),
-    promptTemplate: bp.editorAiPrompt,
+    keyTechniques: combinedTechniques.slice(0, 8),
+    promptTemplate: `${bp.editorAiPrompt}${markerBlock}`.trim(),
     createdAt: new Date().toISOString(),
   };
 }

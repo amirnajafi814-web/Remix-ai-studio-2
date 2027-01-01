@@ -1,12 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Clapperboard,
+  Copy,
   Film,
   Loader2,
   Layers,
   Plus,
   Replace,
   Sparkles,
+  Trash2,
   Type,
   Volume2,
   Wand2,
@@ -14,6 +16,7 @@ import {
 import type { ChannelModeId, VideoSegment } from "../types/editor";
 import { postAiJson } from "../utils/aiClient";
 import { buildOfflineMotionGraphicsPlan, isOfflineOrQuotaError } from "../utils/offlineAiEngine";
+import { loadWorkspaceDraft, patchWorkspaceDraft } from "../utils/workspaceAutosave";
 import {
   MOTION_GRAPHICS_STYLES,
   type MotionGraphicsPlan,
@@ -42,16 +45,52 @@ export function AiMotionGraphicsPanel({
   onApplyPlan,
   captureKeyframes,
 }: AiMotionGraphicsPanelProps) {
-  const [styleId, setStyleId] = useState<MotionGraphicsStyleId>("random_auto");
-  const [prompt, setPrompt] = useState("");
-  const [intensity, setIntensity] = useState(1);
-  const [includeTransitions, setIncludeTransitions] = useState(true);
-  const [includeAtmosphere, setIncludeAtmosphere] = useState(true);
-  const [includeSfx, setIncludeSfx] = useState(true);
+  const savedMotion = loadWorkspaceDraft().motion;
+  const [styleId, setStyleId] = useState<MotionGraphicsStyleId>(() => {
+    const s = savedMotion?.styleId as MotionGraphicsStyleId | undefined;
+    return s && MOTION_GRAPHICS_STYLES.some((x) => x.id === s) ? s : "random_auto";
+  });
+  const [prompt, setPrompt] = useState(() => savedMotion?.prompt || "");
+  const [headline, setHeadline] = useState(() => savedMotion?.headline || "");
+  const [density, setDensity] = useState<"minimal" | "balanced" | "packed">(() => {
+    const d = savedMotion?.density;
+    return d === "minimal" || d === "packed" ? d : "balanced";
+  });
+  const [targetScope, setTargetScope] = useState<"full" | "hook_only" | "highlights">(() => {
+    const t = savedMotion?.targetScope;
+    return t === "hook_only" || t === "highlights" ? t : "full";
+  });
+  const [intensity, setIntensity] = useState(() =>
+    typeof savedMotion?.intensity === "number" ? savedMotion.intensity : 1
+  );
+  const [includeTransitions, setIncludeTransitions] = useState(
+    () => savedMotion?.includeTransitions ?? true
+  );
+  const [includeAtmosphere, setIncludeAtmosphere] = useState(
+    () => savedMotion?.includeAtmosphere ?? true
+  );
+  const [includeSfx, setIncludeSfx] = useState(() => savedMotion?.includeSfx ?? true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [plan, setPlan] = useState<MotionGraphicsPlan | null>(null);
   const [appliedBadge, setAppliedBadge] = useState<string | null>(null);
+  const [copiedPlan, setCopiedPlan] = useState(false);
+
+  useEffect(() => {
+    patchWorkspaceDraft({
+      motion: {
+        prompt,
+        styleId,
+        intensity,
+        density,
+        targetScope,
+        headline,
+        includeTransitions,
+        includeAtmosphere,
+        includeSfx,
+      },
+    });
+  }, [prompt, styleId, intensity, density, targetScope, headline, includeTransitions, includeAtmosphere, includeSfx]);
 
   const selectedStyle =
     MOTION_GRAPHICS_STYLES.find((s) => s.id === styleId) || MOTION_GRAPHICS_STYLES[0];
@@ -62,16 +101,81 @@ export function AiMotionGraphicsPanel({
     setError(null);
     setAppliedBadge(null);
 
+    const effectiveIntensity =
+      density === "minimal"
+        ? Math.max(0.45, intensity * 0.72)
+        : density === "packed"
+        ? Math.min(1.4, intensity * 1.2)
+        : intensity;
+
+    const scopeNote =
+      targetScope === "hook_only"
+        ? "تمرکز فقط روی ۵ ثانیه اول (قلاب شروع پرقدرت)."
+        : targetScope === "highlights"
+        ? "تمرکز فقط روی لحظات اوج و برش‌های مهم."
+        : "پوشش کامل و متوازن از ابتدا تا انتهای ویدیو.";
+
+    const combinedPrompt = [
+      (customPrompt ?? prompt).trim() || selectedStyle.defaultPrompt,
+      scopeNote,
+      headline.trim() ? `تیتر اصلی شروع حتما این متن باشد: «${headline.trim()}».` : "",
+      density === "minimal"
+        ? "تراکم کم و شیک."
+        : density === "packed"
+        ? "تراکم بالا، پویا و سرشار از کینتیک تایپوگرافی."
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    const decoratePlan = (rawPlan: MotionGraphicsPlan): MotionGraphicsPlan => {
+      let nextTexts = rawPlan.textOverlays;
+      if (headline.trim()) {
+        if (nextTexts.length > 0) {
+          nextTexts = nextTexts.map((t, idx) =>
+            idx === 0 ? { ...t, text: headline.trim(), start: 0 } : t
+          );
+        } else {
+          nextTexts = [
+            {
+              id: `mg_headline_${Date.now()}`,
+              start: 0,
+              end: Math.min(Math.max(2, duration), 3.2),
+              text: headline.trim(),
+              style: "bold_pop",
+              x: 0.5,
+              y: 0.2,
+              scale: 1.15,
+              animIn: "elastic_pop",
+              animOut: "fade",
+            },
+          ];
+        }
+      }
+      if (targetScope === "hook_only") {
+        const cap = Math.min(Math.max(3, duration), 6);
+        return {
+          ...rawPlan,
+          textOverlays: nextTexts.filter((t) => t.start < cap).map((t) => ({ ...t, end: Math.min(t.end, cap) })),
+          fxClips: rawPlan.fxClips.filter((f) => f.start < cap),
+          transitionClips: rawPlan.transitionClips.filter((tr) => tr.start < cap),
+          animatedOverlays: rawPlan.animatedOverlays.filter((ov) => ov.start < cap),
+          sfxEvents: rawPlan.sfxEvents.filter((s) => s.time < cap),
+        };
+      }
+      return { ...rawPlan, textOverlays: nextTexts };
+    };
+
     try {
       const keyframes = captureKeyframes ? await captureKeyframes() : [];
       const data = await postAiJson<MotionGraphicsPlan>(
         "/api/ai-motion-graphics",
         {
-          prompt: (customPrompt ?? prompt).trim() || selectedStyle.defaultPrompt,
+          prompt: combinedPrompt,
           styleId,
           channelMode,
           duration: Math.max(2, duration),
-          intensity,
+          intensity: effectiveIntensity,
           includeTransitions,
           includeAtmosphere,
           includeSfx,
@@ -86,19 +190,19 @@ export function AiMotionGraphicsPanel({
         },
         { timeoutMs: 75_000, contextLabel: "استودیوی موشن‌گرافیک" }
       );
-      setPlan(data);
+      setPlan(decoratePlan(data));
     } catch (err: unknown) {
       if (isOfflineOrQuotaError(err)) {
         const offlinePlan = buildOfflineMotionGraphicsPlan({
           duration: Math.max(2, duration),
           styleId,
-          intensity,
+          intensity: effectiveIntensity,
           includeAtmosphere,
           includeTransitions,
           includeSfx,
           segments,
         });
-        setPlan(offlinePlan);
+        setPlan(decoratePlan(offlinePlan));
         setError(null);
       } else {
         setError(
@@ -118,6 +222,21 @@ export function AiMotionGraphicsPanel({
         ? "به لایه‌های تایم‌لاین اضافه شد!"
         : "روی لایه‌های موشن جایگزین شد!"
     );
+  };
+
+  const handleCopyPlan = () => {
+    if (!plan) return;
+    const text = [
+      plan.summary,
+      ...plan.textOverlays.map((t) => `[${t.start.toFixed(1)}s-${t.end.toFixed(1)}s] ${t.text}`),
+    ].join("\n");
+    try {
+      void navigator.clipboard?.writeText(text);
+    } catch {
+      // ignore
+    }
+    setCopiedPlan(true);
+    window.setTimeout(() => setCopiedPlan(false), 1800);
   };
 
   return (
@@ -194,6 +313,50 @@ export function AiMotionGraphicsPanel({
               {idea}
             </button>
           ))}
+        </div>
+      </div>
+
+      {/* Custom Hook Headline & Placement Options */}
+      <div className="space-y-1.5">
+        <label htmlFor="mg-headline-input" className="block text-[11px] font-bold text-amber-100/80">
+          تیتر اصلی شروع (اختیاری)
+        </label>
+        <input
+          id="mg-headline-input"
+          data-testid="mg-headline-input"
+          type="text"
+          value={headline}
+          onChange={(e) => setHeadline(e.target.value)}
+          placeholder="مثال: این اشتباه ویدیوت رو می‌کشه!"
+          className="w-full px-2.5 py-2 text-xs rounded-lg bg-[#140F0D] border border-amber-200/15 text-[#FBF4ED] placeholder:text-amber-100/35 focus:outline-none focus:border-amber-400/60"
+        />
+      </div>
+
+      {/* Density & Target Scope */}
+      <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-1">
+          <span className="block text-[10px] font-semibold text-amber-100/75">تراکم موشن</span>
+          <select
+            value={density}
+            onChange={(e) => setDensity(e.target.value as "minimal" | "balanced" | "packed")}
+            className="w-full px-2 py-1.5 text-[11px] rounded-lg bg-[#140F0D] border border-amber-200/15 text-[#FBF4ED]"
+          >
+            <option value="minimal">کم و شیک</option>
+            <option value="balanced">متعادل</option>
+            <option value="packed">پرانرژی و زیاد</option>
+          </select>
+        </div>
+        <div className="space-y-1">
+          <span className="block text-[10px] font-semibold text-amber-100/75">محدوده اعمال</span>
+          <select
+            value={targetScope}
+            onChange={(e) => setTargetScope(e.target.value as "full" | "hook_only" | "highlights")}
+            className="w-full px-2 py-1.5 text-[11px] rounded-lg bg-[#140F0D] border border-amber-200/15 text-[#FBF4ED]"
+          >
+            <option value="full">کل ویدیو</option>
+            <option value="hook_only">فقط قلاب شروع</option>
+            <option value="highlights">فقط لحظات اوج</option>
+          </select>
         </div>
       </div>
 
@@ -310,16 +473,60 @@ export function AiMotionGraphicsPanel({
           </div>
 
           {plan.textOverlays.length > 0 && (
-            <div className="space-y-1 max-h-28 overflow-y-auto timeline-scroll">
-              {plan.textOverlays.slice(0, 6).map((t) => (
+            <div className="space-y-1.5 max-h-40 overflow-y-auto timeline-scroll">
+              <div className="flex items-center justify-between text-[10px] text-amber-200/70">
+                <span>ویرایش متن تیترها قبل از اعمال:</span>
+                <button
+                  type="button"
+                  onClick={handleCopyPlan}
+                  className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-100 cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" />
+                  {copiedPlan ? "کپی شد ✓" : "کپی لیست"}
+                </button>
+              </div>
+              {plan.textOverlays.slice(0, 8).map((t) => (
                 <div
                   key={t.id}
-                  className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-[#140F0D] text-[10px]"
+                  className="flex items-center gap-1.5 px-1.5 py-1 rounded bg-[#140F0D] text-[10px]"
                 >
-                  <span className="truncate text-amber-50 font-semibold">{t.text}</span>
+                  <input
+                    type="text"
+                    value={t.text}
+                    onChange={(e) =>
+                      setPlan((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              textOverlays: prev.textOverlays.map((item) =>
+                                item.id === t.id ? { ...item, text: e.target.value } : item
+                              ),
+                            }
+                          : prev
+                      )
+                    }
+                    className="flex-1 min-w-0 px-1.5 py-0.5 rounded bg-[#1F1713] border border-amber-200/10 text-amber-50 font-semibold focus:outline-none focus:border-amber-400/60"
+                  />
                   <span className="font-mono-num text-amber-200/60 shrink-0">
-                    {t.start.toFixed(1)}s–{t.end.toFixed(1)}s
+                    {t.start.toFixed(1)}s
                   </span>
+                  <button
+                    type="button"
+                    aria-label="حذف این تیتر"
+                    onClick={() =>
+                      setPlan((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              textOverlays: prev.textOverlays.filter((item) => item.id !== t.id),
+                            }
+                          : prev
+                      )
+                    }
+                    className="p-0.5 text-amber-100/40 hover:text-rose-300 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
                 </div>
               ))}
             </div>

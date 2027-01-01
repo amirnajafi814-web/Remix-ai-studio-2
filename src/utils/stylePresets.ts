@@ -68,6 +68,16 @@ const STYLE_BLUEPRINTS: Record<ChannelModeId, Omit<StyleWorkspaceBlueprint, "mod
     starterAiPrompt:
       "پانچ‌لاین جوک‌ها و سکوت‌های خنده‌دار بعدش را نگه دار، روی خنده‌ها فیلتر سیاه‌سفید و اسلوموشن با افکت با دام تس بزن.",
   },
+  comedy: {
+    recommendedAspectRatio: "9:16",
+    recommendedTargetMinutes: 6,
+    recommendedFilter: "vibrant",
+    recommendedExport: { resolution: "1080p", fps: 60, aiUltraHd: true },
+    pacingLabel: "جامپ‌کات سریع، میم و پانچ‌لاین",
+    aiFocusSummary: "حذف سکوت‌ها، زوم شوک روی چهره، میم واکنشی و افکت صوتی طنز",
+    starterAiPrompt:
+      "مثل تدوینگر حرفه‌ای کمدی و میم ادیت بزن: برش‌های تند و ریتمیک بزن، سکوت‌ها را حذف کن، روی پانچ‌لاین‌ها و سوتی‌ها زوم شوک، میم خنده‌دار، تیتر فارسی پرانرژی و افکت صوتی با دام تس و بوم بگذار.",
+  },
   shopping: {
     recommendedAspectRatio: "16:9",
     recommendedTargetMinutes: 12,

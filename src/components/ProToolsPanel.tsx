@@ -160,7 +160,7 @@ export function ProToolsPanel({
               key={tab.id}
               type="button"
               onClick={() => setSection(tab.id as typeof section)}
-              className={`py-1.5 rounded-lg text-[10px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+              className={`py-1.5 rounded-lg text-[10px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer studio-tool-btn ${
                 active
                   ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
                   : "text-slate-400 hover:text-slate-200 border border-transparent"
@@ -173,6 +173,7 @@ export function ProToolsPanel({
         })}
       </div>
 
+      <div key={section} className="studio-panel-enter">
       {/* CLIP MANAGEMENT, CROP, RESIZE, ROTATE, FLIP */}
       {section === "clip" && seg && (
         <div className="space-y-3">
@@ -846,6 +847,7 @@ export function ProToolsPanel({
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }

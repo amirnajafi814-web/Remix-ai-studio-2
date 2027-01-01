@@ -227,82 +227,89 @@ export function SegmentsManager({
         </div>
 
         {/* Collapsible manual time range input */}
-        {showAddForm && (
-          <div className="pt-2 border-t border-white/[0.07] space-y-2">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div className="space-y-1">
-                <label className="block text-[10px] text-slate-400">
-                  از (مثلاً 01:12:00)
-                </label>
-                <input
-                  type="text"
-                  value={fromStr}
-                  onChange={(e) => setFromStr(e.target.value)}
-                  className="w-full px-2.5 py-2 text-xs font-mono-num bg-[#171B24] border border-white/[0.1] rounded-lg text-slate-100"
-                  placeholder="00:00"
-                />
+        <div
+          data-state={showAddForm ? "open" : "closed"}
+          aria-hidden={!showAddForm}
+          inert={!showAddForm}
+          className="studio-collapse-y"
+        >
+          <div className="studio-collapse-y-inner">
+            <div className="pt-2 border-t border-white/[0.07] space-y-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="space-y-1">
+                  <label className="block text-[10px] text-slate-400">
+                    از (مثلاً 01:12:00)
+                  </label>
+                  <input
+                    type="text"
+                    value={fromStr}
+                    onChange={(e) => setFromStr(e.target.value)}
+                    className="w-full px-2.5 py-2 text-xs font-mono-num bg-[#171B24] border border-white/[0.1] rounded-lg text-slate-100"
+                    placeholder="00:00"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[10px] text-slate-400">
+                    تا (مثلاً 01:14:30)
+                  </label>
+                  <input
+                    type="text"
+                    value={toStr}
+                    onChange={(e) => setToStr(e.target.value)}
+                    className="w-full px-2.5 py-2 text-xs font-mono-num bg-[#171B24] border border-white/[0.1] rounded-lg text-slate-100"
+                    placeholder="00:30"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[10px] text-slate-400">دسته‌بندی</label>
+                  <select
+                    value={rangeCat}
+                    onChange={(e) => setRangeCat(e.target.value as SegmentCategory)}
+                    className="w-full px-2 py-2 text-xs bg-[#171B24] border border-white/[0.1] rounded-lg text-slate-100"
+                  >
+                    {(modeCategories.includes(rangeCat)
+                      ? modeCategories
+                      : [...modeCategories, rangeCat]
+                    ).map((c) => (
+                      <option key={c} value={c}>
+                        {CATEGORY_LABELS[c]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[10px] text-slate-400">عنوان</label>
+                  <input
+                    type="text"
+                    value={rangeLabel}
+                    onChange={(e) => setRangeLabel(e.target.value)}
+                    className="w-full px-2.5 py-2 text-xs bg-[#171B24] border border-white/[0.1] rounded-lg text-slate-100"
+                    placeholder="گل دوم..."
+                  />
+                </div>
               </div>
-              <div className="space-y-1">
-                <label className="block text-[10px] text-slate-400">
-                  تا (مثلاً 01:14:30)
-                </label>
-                <input
-                  type="text"
-                  value={toStr}
-                  onChange={(e) => setToStr(e.target.value)}
-                  className="w-full px-2.5 py-2 text-xs font-mono-num bg-[#171B24] border border-white/[0.1] rounded-lg text-slate-100"
-                  placeholder="00:30"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="block text-[10px] text-slate-400">دسته‌بندی</label>
-                <select
-                  value={rangeCat}
-                  onChange={(e) => setRangeCat(e.target.value as SegmentCategory)}
-                  className="w-full px-2 py-2 text-xs bg-[#171B24] border border-white/[0.1] rounded-lg text-slate-100"
+              {rangeErr && (
+                <p className="text-[11px] text-red-300">{rangeErr}</p>
+              )}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleApplyRange("keep")}
+                  className="py-2 text-xs font-semibold rounded-lg bg-emerald-500/18 hover:bg-emerald-500/28 border border-emerald-500/35 text-emerald-200 cursor-pointer studio-tool-btn"
                 >
-                  {(modeCategories.includes(rangeCat)
-                    ? modeCategories
-                    : [...modeCategories, rangeCat]
-                  ).map((c) => (
-                    <option key={c} value={c}>
-                      {CATEGORY_LABELS[c]}
-                    </option>
-                  ))}
-                </select>
+                  نگه داشتن این بازه
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleApplyRange("remove")}
+                  className="py-2 text-xs font-semibold rounded-lg bg-red-500/18 hover:bg-red-500/28 border border-red-500/35 text-red-200 cursor-pointer studio-tool-btn"
+                >
+                  حذف کردن این بازه
+                </button>
               </div>
-              <div className="space-y-1">
-                <label className="block text-[10px] text-slate-400">عنوان</label>
-                <input
-                  type="text"
-                  value={rangeLabel}
-                  onChange={(e) => setRangeLabel(e.target.value)}
-                  className="w-full px-2.5 py-2 text-xs bg-[#171B24] border border-white/[0.1] rounded-lg text-slate-100"
-                  placeholder="گل دوم..."
-                />
-              </div>
-            </div>
-            {rangeErr && (
-              <p className="text-[11px] text-red-300">{rangeErr}</p>
-            )}
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => handleApplyRange("keep")}
-                className="py-2 text-xs font-semibold rounded-lg bg-emerald-500/18 hover:bg-emerald-500/28 border border-emerald-500/35 text-emerald-200 cursor-pointer"
-              >
-                نگه داشتن این بازه
-              </button>
-              <button
-                type="button"
-                onClick={() => handleApplyRange("remove")}
-                className="py-2 text-xs font-semibold rounded-lg bg-red-500/18 hover:bg-red-500/28 border border-red-500/35 text-red-200 cursor-pointer"
-              >
-                حذف کردن این بازه
-              </button>
             </div>
           </div>
-        )}
+        </div>
       </div>
 
       {/* Scrollable Segment List */}
@@ -323,7 +330,7 @@ export function SegmentsManager({
               <div
                 key={seg.id}
                 onClick={() => onSelectSegment(seg.id)}
-                className={`px-3.5 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 transition-colors cursor-pointer ${
+                className={`px-3 py-2.5 flex flex-col gap-2 transition-colors cursor-pointer ${
                   !seg.keep
                     ? "bg-red-950/15 hover:bg-red-950/25"
                     : isSelected
@@ -331,7 +338,7 @@ export function SegmentsManager({
                     : "hover:bg-white/[0.03]"
                 }`}
               >
-                <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="min-w-0 space-y-0.5">
                   <div className="flex items-center gap-2 min-w-0">
                     <span
                       className={`text-xs font-semibold truncate ${
@@ -414,7 +421,7 @@ export function SegmentsManager({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex flex-wrap items-center gap-1">
                   {onMoveSegment && (
                     <div className="hidden sm:flex flex-col gap-0.5">
                       <button

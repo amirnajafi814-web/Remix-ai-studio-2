@@ -260,7 +260,7 @@ export interface SavedAnalysis {
   prompts?: PromptPack;
 }
 
-export const DEFAULT_SAMPLE_URL = "https://youtu.be/L-P6xuvJuoE?is=6Ib2825KLNIItnBY";
+export const DEFAULT_SAMPLE_URL = "";
 
 export const ANALYSIS_MODE_META: Record<
   AnalysisMode,

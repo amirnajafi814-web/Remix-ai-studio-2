@@ -59,7 +59,7 @@ export function TopBar({
   signedInLabel,
 }: TopBarProps) {
   return (
-    <header className="h-[48px] shrink-0 flex items-center justify-between gap-1.5 sm:gap-3 px-2 sm:px-4 bg-[#140F0D] border-b border-amber-200/[0.09] select-none">
+    <header className="h-[48px] shrink-0 flex items-center justify-between gap-1.5 sm:gap-3 px-1.5 sm:px-2.5 bg-[#140F0D] border-b border-amber-200/[0.09] select-none">
       {/* Zone 1: Exit Current Project + Brand + Clean Project Controls */}
       <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
         {onExitProject && (

@@ -19,6 +19,7 @@ import {
   Trash2,
   Type,
   Undo2,
+  Users,
   Volume2,
   VolumeX,
   Wand2,
@@ -36,6 +37,16 @@ import {
   buildStyleHintFromBridge,
   type ActiveStyleBridge,
 } from "./utils/referenceLinks";
+import {
+  buildCastPromptContext,
+  loadActiveCastSelection,
+  loadCastGroups,
+  saveActiveCastSelection,
+  saveCastGroups,
+  type ActiveCastSelection,
+  type CastProfileGroup,
+} from "./utils/castProfiles";
+import type { SpecialistSoundCue } from "./utils/aiSpecialists";
 import type { TadvinBinTab } from "./components/tadvinbin/TadvinBinWorkspace";
 import { CapCutTimeline } from "./components/CapCutTimeline";
 import { useAuth } from "./hooks/useAuth";
@@ -87,6 +98,17 @@ import { StudioPerfProxyBar } from "./components/StudioPerfProxyBar";
 import { PWAUpdateBanner } from "./components/PWAUpdateBanner";
 import { getChannelModeConfig } from "./data/channelModes";
 import { buildAiStyleContextNote, getStyleWorkspaceBlueprint } from "./utils/stylePresets";
+import {
+  clearWorkspaceHistory,
+  deleteWorkspaceHistoryEntry,
+  listWorkspaceHistory,
+  loadWorkspaceDraft,
+  patchWorkspaceDraft,
+  recordWorkspaceHistoryEntry,
+  renameWorkspaceHistoryEntry,
+  saveWorkspaceDraft,
+  type WorkspaceHistoryEntry,
+} from "./utils/workspaceAutosave";
 import {
   createInitialStateForMode,
   EFFECT_PRESETS,
@@ -357,13 +379,32 @@ export default function App() {
     id: "seg-1",
   });
   const [desktopDrawerTab, setDesktopDrawerTab] = useState<DrawerTab | null>(null);
+  const [lastDesktopDrawerTab, setLastDesktopDrawerTab] = useState<DrawerTab>("ai");
   const [desktopRailKey, setDesktopRailKey] = useState<string | null>(null);
   const [aiDrawerSubTab, setAiDrawerSubTab] = useState<AiSubTab>("ai");
   const [requestedToolSubTab, setRequestedToolSubTab] = useState<ToolSubTab | null>(null);
   const [mobileMode, setMobileMode] = useState<"edit" | "ai" | "tadvinbin">("edit");
   const [desktopWorkspaceMode, setDesktopWorkspaceMode] = useState<"editor" | "tadvinbin">("editor");
   const [mobileSheetTab, setMobileSheetTab] = useState<DrawerTab | null>(null);
-  const [timelineZoom, setTimelineZoom] = useState(1);
+  const [lastMobileSheetTab, setLastMobileSheetTab] = useState<DrawerTab>("tools");
+
+  if (desktopDrawerTab !== null && desktopDrawerTab !== lastDesktopDrawerTab) {
+    setLastDesktopDrawerTab(desktopDrawerTab);
+  }
+  if (mobileSheetTab !== null && mobileSheetTab !== lastMobileSheetTab) {
+    setLastMobileSheetTab(mobileSheetTab);
+  }
+
+  const [timelineZoom, setTimelineZoom] = useState<number>(() => {
+    const savedZoom = loadWorkspaceDraft().timelineZoom;
+    if (typeof savedZoom === "number" && savedZoom >= 0.02 && savedZoom <= 6) {
+      return savedZoom;
+    }
+    return 1;
+  });
+  const [workspaceHistory, setWorkspaceHistory] = useState<WorkspaceHistoryEntry[]>(() =>
+    listWorkspaceHistory()
+  );
   const [skipDeleted, setSkipDeleted] = useState(true);
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -433,23 +474,97 @@ export default function App() {
   const [injectedHookText, setInjectedHookText] = useState<string | null>(null);
   const [retentionReport, setRetentionReport] = useState<RetentionReport | null>(null);
 
+  // Shared multi-person Cast & Behavioral/Moral Profiling (synced across Tadvin-bin & Tadvin-gar)
+  const [castGroups, setCastGroups] = useState<CastProfileGroup[]>(() => loadCastGroups());
+  const [activeCastSelection, setActiveCastSelection] = useState<ActiveCastSelection | null>(() =>
+    loadActiveCastSelection()
+  );
+
+  const activeCastGroup = useMemo(
+    () =>
+      activeCastSelection
+        ? castGroups.find((g) => g.id === activeCastSelection.groupId) || null
+        : null,
+    [castGroups, activeCastSelection]
+  );
+
+  const activeCastPersonIds = useMemo(
+    () =>
+      activeCastSelection?.selectedPersonIds?.length
+        ? activeCastSelection.selectedPersonIds
+        : activeCastGroup?.activePersonIds ?? [],
+    [activeCastSelection, activeCastGroup]
+  );
+
+  const activeCastContext = useMemo(
+    () => buildCastPromptContext(activeCastGroup, activeCastPersonIds),
+    [activeCastGroup, activeCastPersonIds]
+  );
+
+  const handleAddOrUpdateCastGroup = useCallback(
+    (group: CastProfileGroup, activate = true) => {
+      setCastGroups((prev) => {
+        const exists = prev.some((g) => g.id === group.id);
+        const next = exists
+          ? prev.map((g) => (g.id === group.id ? group : g))
+          : [group, ...prev];
+        saveCastGroups(next);
+        return next;
+      });
+      if (activate) {
+        const ids =
+          group.activePersonIds?.length > 0
+            ? group.activePersonIds
+            : group.people.map((p) => p.id);
+        const sel: ActiveCastSelection = { groupId: group.id, selectedPersonIds: ids };
+        setActiveCastSelection(sel);
+        saveActiveCastSelection(sel);
+      }
+    },
+    []
+  );
+
+  const handleDeleteCastGroup = useCallback((groupId: string) => {
+    setCastGroups((prev) => {
+      const next = prev.filter((g) => g.id !== groupId);
+      saveCastGroups(next);
+      return next;
+    });
+    setActiveCastSelection((cur) => {
+      if (cur?.groupId === groupId) {
+        saveActiveCastSelection(null);
+        return null;
+      }
+      return cur;
+    });
+  }, []);
+
+  const handleSelectActiveCast = useCallback((groupId: string | null, personIds: string[]) => {
+    const next: ActiveCastSelection | null = groupId ? { groupId, selectedPersonIds: personIds } : null;
+    setActiveCastSelection(next);
+    saveActiveCastSelection(next);
+  }, []);
+
   // Resizable bottom dock (desktop CapCut timeline & mobile preview)
   const [desktopDockHeight, setDesktopDockHeight] = useState<number>(() => {
     try {
+      const maxH = typeof window !== "undefined" ? Math.max(540, Math.floor(window.innerHeight * 0.72)) : 580;
       const saved = Number(window.localStorage.getItem("remix_desktop_dock_h"));
-      return Number.isFinite(saved) && saved >= 200 && saved <= 540 ? saved : 290;
+      return Number.isFinite(saved) && saved >= 140 && saved <= maxH ? saved : 330;
     } catch {
-      return 290;
+      return 330;
     }
   });
   const [mobilePreviewHeight, setMobilePreviewHeight] = useState<number>(() => {
     try {
+      const maxH = typeof window !== "undefined" ? Math.max(360, Math.floor(window.innerHeight * 0.56)) : 440;
       const saved = Number(window.localStorage.getItem("remix_mobile_preview_h"));
-      return Number.isFinite(saved) && saved >= 120 && saved <= 360 ? saved : 188;
+      return Number.isFinite(saved) && saved >= 96 && saved <= maxH ? saved : 180;
     } catch {
-      return 188;
+      return 180;
     }
   });
+  const [resizingDockMode, setResizingDockMode] = useState<"desktop" | "mobile" | null>(null);
   const dockDragRef = useRef<{ mode: "desktop" | "mobile"; startY: number; startSize: number } | null>(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -1107,11 +1222,44 @@ export default function App() {
     settledProxyKey,
   ]);
 
+  // Phase 5: Continuous synchronous draft auto-save (survives accidental tab close)
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    patchWorkspaceDraft({
+      projectId: activeProjectIdRef.current,
+      projectName,
+      aspectRatio,
+      timelineZoom,
+      desktopWorkspaceMode,
+      mobileMode,
+    });
+  }, [aspectRatio, desktopWorkspaceMode, mobileMode, projectName, timelineZoom]);
+
   useEffect(() => {
     const flushNow = () => {
       if (!hydratedRef.current) return;
       const rec = buildCurrentProjectRecord();
       void saveProjectRecord(rec).catch(() => {});
+      const draft = patchWorkspaceDraft({
+        projectId: activeProjectIdRef.current,
+        projectName: rec.name,
+        aspectRatio: rec.aspectRatio,
+        timelineZoom,
+        desktopWorkspaceMode,
+        mobileMode,
+      });
+      const entry = recordWorkspaceHistoryEntry({
+        reason: "auto_close",
+        projectId: rec.id,
+        projectName: rec.name,
+        aspectRatio: rec.aspectRatio,
+        durationSec: rec.duration,
+        segmentCount: rec.editorState.segments.length,
+        textCount: rec.editorState.textOverlays.length,
+        shortsCount: shortsCandidates.length,
+        draft,
+      });
+      setWorkspaceHistory((prev) => [entry, ...prev.filter((x) => x.id !== entry.id)].slice(0, 40));
     };
     const onVisibility = () => {
       if (document.visibilityState === "hidden") flushNow();
@@ -1124,7 +1272,7 @@ export default function App() {
       window.removeEventListener("beforeunload", flushNow);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [buildCurrentProjectRecord]);
+  }, [buildCurrentProjectRecord, desktopWorkspaceMode, mobileMode, shortsCandidates.length, timelineZoom]);
 
   useEffect(() => {
     try {
@@ -2448,7 +2596,7 @@ export default function App() {
         videoRef.current,
         isDemoMode,
         duration,
-        duration >= 1800 ? 8 : 10
+        duration >= 1800 ? 12 : 14
       );
 
       const data = await postAiJson<{
@@ -2481,6 +2629,7 @@ export default function App() {
           ]
             .filter(Boolean)
             .join(" | "),
+          castContext: activeCastContext || undefined,
           segments: stateRef.current.segments.map((s) => ({
             start: s.start,
             end: s.end,
@@ -2506,14 +2655,53 @@ export default function App() {
         aiSegments.length > 0 ? aiSegments : stateRef.current.segments
       );
 
+      const explicitClear = /بدون میم|حذف میم|پاک کردن میم|بدون متن|بدون افکت|پاک کردن افکت/.test(trimmed);
+      const nextSfx =
+        Array.isArray(data.sfxEvents) && (data.sfxEvents.length > 0 || explicitClear)
+          ? data.sfxEvents
+          : stateRef.current.sfxEvents;
+      const nextMemes =
+        Array.isArray(data.memeEvents) && (data.memeEvents.length > 0 || explicitClear)
+          ? data.memeEvents
+          : stateRef.current.memeEvents;
+      const nextTexts =
+        Array.isArray(data.textOverlays) && (data.textOverlays.length > 0 || explicitClear)
+          ? data.textOverlays
+          : stateRef.current.textOverlays;
+
       commitState({
         ...stateRef.current,
         segments: mergedSegments,
-        sfxEvents: Array.isArray(data.sfxEvents) ? data.sfxEvents : [],
-        memeEvents: Array.isArray(data.memeEvents) ? data.memeEvents : [],
-        textOverlays: Array.isArray(data.textOverlays) ? data.textOverlays : [],
+        sfxEvents: nextSfx,
+        memeEvents: nextMemes,
+        textOverlays: nextTexts,
         audioClips: stateRef.current.audioClips || [],
       });
+
+      const removedCount = mergedSegments.filter((s) => !s.keep).length;
+      const aiDraft = patchWorkspaceDraft({
+        projectId: activeProjectIdRef.current,
+        projectName,
+        aspectRatio,
+        timelineZoom,
+        aiPromptDraft: trimmed,
+      });
+      const histEntry = recordWorkspaceHistoryEntry({
+        label: `دستور AI: ${trimmed.slice(0, 32)}`,
+        reason: "ai_run",
+        projectId: activeProjectIdRef.current,
+        projectName,
+        aspectRatio,
+        durationSec: duration,
+        segmentCount: mergedSegments.length,
+        textCount: nextTexts.length,
+        shortsCount: shortsCandidates.length,
+        draft: aiDraft,
+      });
+      setWorkspaceHistory((prev) => [histEntry, ...prev.filter((x) => x.id !== histEntry.id)].slice(0, 40));
+      showToast(
+        `تدوین اعمال شد: ${mergedSegments.length} برش (${removedCount} حذف‌شده) · ${nextTexts.length} تیتر · ${nextMemes.length} میم · ${nextSfx.length} افکت صوتی`
+      );
 
       // Permission-first: store AI image proposals for user approval instead of auto-generating
       if (Array.isArray(data.imageSuggestions) && data.imageSuggestions.length > 0) {
@@ -2728,6 +2916,7 @@ export default function App() {
             end: v.end,
           })),
           aiHistory: aiHistory.slice(0, 6).map((h) => ({ prompt: h.prompt, summary: h.summary })),
+          castContext: activeCastContext || undefined,
           keyframes,
         },
         { contextLabel: "کارگردان هوشمند" }
@@ -3277,6 +3466,30 @@ export default function App() {
     }));
     setSelection({ type: "sfx", id: ev.id });
     showToast(`افکت صوتی «${ev.label}» در ${formatCompactClock(ev.time)} اضافه شد.`);
+  };
+
+  const handleApplySpecialistSoundCues = (cues: SpecialistSoundCue[]) => {
+    if (!Array.isArray(cues) || cues.length === 0) return;
+    const validIds = new Set<string>(SFX_PRESETS.map((p) => p.id));
+    const events: SfxEvent[] = cues.slice(0, 12).map((c) => {
+      const sfxId = (validIds.has(c.sfxId) ? c.sfxId : "whoosh") as SfxId;
+      return {
+        id: createSegmentId("sfx"),
+        time: Number(Math.max(0, Math.min(Math.max(0.1, duration - 0.1), c.time)).toFixed(2)),
+        sfxId,
+        volume: 0.78,
+        durationScale: 1,
+        label: c.label || SFX_PRESETS.find((p) => p.id === sfxId)?.name || sfxId,
+      };
+    });
+    commitState((prev) => ({
+      ...prev,
+      tracks: ensureTracks(prev.tracks).map((t) =>
+        t.id === DEFAULT_TRACK_IDS.sfx ? { ...t, visible: true } : t
+      ),
+      sfxEvents: [...prev.sfxEvents, ...events],
+    }));
+    showToast(`${events.length} افکت صوتی پیشنهادی هوش مصنوعی روی تایم‌لاین اضافه شد.`);
   };
 
   const handleDuplicateSegment = (id: string) => {
@@ -4314,9 +4527,87 @@ export default function App() {
   };
 
   const handleZoomFit = () => {
-    const targetZoom = Math.max(0.25, Math.min(2.5, Number((820 / (Math.max(10, duration) * 44)).toFixed(2))));
+    const targetZoom = Math.max(
+      0.02,
+      Math.min(4.5, Number((820 / (Math.max(10, duration) * 26)).toFixed(3)))
+    );
     setTimelineZoom(targetZoom);
   };
+
+  const handleSaveWorkspaceCheckpoint = useCallback(
+    (label: string) => {
+      const rec = buildCurrentProjectRecord();
+      void saveProjectRecord(rec).catch(() => {});
+      const draft = patchWorkspaceDraft({
+        projectId: rec.id,
+        projectName: rec.name,
+        aspectRatio: rec.aspectRatio,
+        timelineZoom,
+        desktopWorkspaceMode,
+        mobileMode,
+      });
+      const entry = recordWorkspaceHistoryEntry({
+        label: label.trim() || `ذخیره دستی — ${rec.name}`,
+        reason: "manual",
+        projectId: rec.id,
+        projectName: rec.name,
+        aspectRatio: rec.aspectRatio,
+        durationSec: rec.duration,
+        segmentCount: rec.editorState.segments.length,
+        textCount: rec.editorState.textOverlays.length,
+        shortsCount: shortsCandidates.length,
+        draft,
+      });
+      setWorkspaceHistory((prev) => [entry, ...prev.filter((x) => x.id !== entry.id)].slice(0, 40));
+      setLastSavedAt(rec.updatedAt);
+      showToast("نقطه ذخیره کامل در تاریخچه ثبت شد.");
+    },
+    [buildCurrentProjectRecord, desktopWorkspaceMode, mobileMode, shortsCandidates.length, showToast, timelineZoom]
+  );
+
+  const handleRestoreWorkspaceHistory = useCallback(
+    async (entry: WorkspaceHistoryEntry) => {
+      saveWorkspaceDraft(entry.draft);
+      if (
+        entry.projectId &&
+        entry.projectId !== activeProjectIdRef.current &&
+        projectsList.some((p) => p.id === entry.projectId && !p.deletedAt)
+      ) {
+        await handleOpenProject(entry.projectId);
+      }
+      if (entry.draft.aspectRatio) setAspectRatio(entry.draft.aspectRatio);
+      if (
+        typeof entry.draft.timelineZoom === "number" &&
+        entry.draft.timelineZoom >= 0.02 &&
+        entry.draft.timelineZoom <= 6
+      ) {
+        setTimelineZoom(entry.draft.timelineZoom);
+      }
+      if (entry.draft.desktopWorkspaceMode) {
+        setDesktopWorkspaceMode(entry.draft.desktopWorkspaceMode);
+      }
+      if (entry.draft.mobileMode) {
+        setMobileMode(entry.draft.mobileMode);
+      }
+      setProjectModalOpen(false);
+      showToast(`حالت «${entry.label}» و پیش‌نویس‌هایش بازیابی شد.`);
+    },
+    [handleOpenProject, projectsList, showToast]
+  );
+
+  const handleDeleteWorkspaceHistory = useCallback((id: string) => {
+    setWorkspaceHistory(deleteWorkspaceHistoryEntry(id));
+  }, []);
+
+  const handleRenameWorkspaceHistory = useCallback((id: string, label: string) => {
+    setWorkspaceHistory(renameWorkspaceHistoryEntry(id, label));
+  }, []);
+
+  const handleClearWorkspaceHistory = useCallback(() => {
+    clearWorkspaceHistory();
+    setWorkspaceHistory([]);
+    showToast("تاریخچه فضای کاری به‌طور کامل پاک شد.");
+  }, [showToast]);
 
   const refreshProxyDiskUsage = async () => {
     const files = await listProxyOpfsFiles().catch(() => []);
@@ -4977,6 +5268,15 @@ export default function App() {
       seekTo(drop.time);
       showToast("پیشنهاد کاهش افت ریتم روی تایم‌لاین اعمال شد.");
     },
+    castGroups,
+    activeCastGroupId: activeCastSelection?.groupId ?? null,
+    activeCastPersonIds,
+    castContext: activeCastContext,
+    onAddOrUpdateCastGroup: handleAddOrUpdateCastGroup,
+    onDeleteCastGroup: handleDeleteCastGroup,
+    onSelectActiveCast: handleSelectActiveCast,
+    onApplySpecialistSoundCues: handleApplySpecialistSoundCues,
+    onNotify: showToast,
   };
 
   const handleSyncCurrentToCloud = async () => {
@@ -5039,6 +5339,7 @@ export default function App() {
 
   const handleDockDragStart = (mode: "desktop" | "mobile", e: React.PointerEvent<HTMLDivElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
+    setResizingDockMode(mode);
     dockDragRef.current = {
       mode,
       startY: e.clientY,
@@ -5050,14 +5351,37 @@ export default function App() {
     const drag = dockDragRef.current;
     if (!drag) return;
     const dy = e.clientY - drag.startY;
+    const vh = typeof window !== "undefined" ? window.innerHeight : 820;
     if (drag.mode === "desktop") {
-      // Dragging handle UP (negative dy) makes bottom dock taller
-      const next = Math.max(200, Math.min(540, Math.round(drag.startSize - dy)));
+      // Dragging handle UP (negative dy) makes bottom timeline taller and preview smaller
+      const maxH = Math.max(540, Math.floor(vh * 0.72));
+      const next = Math.max(140, Math.min(maxH, Math.round(drag.startSize - dy)));
       setDesktopDockHeight(next);
     } else {
-      // Dragging handle DOWN (positive dy) makes mobile preview taller
-      const next = Math.max(120, Math.min(360, Math.round(drag.startSize + dy)));
+      // Dragging handle DOWN (positive dy) makes mobile preview taller and timeline shorter
+      const maxH = Math.max(360, Math.floor(vh * 0.56));
+      const next = Math.max(96, Math.min(maxH, Math.round(drag.startSize + dy)));
       setMobilePreviewHeight(next);
+    }
+  };
+
+  const handleDockDoubleClickReset = (mode: "desktop" | "mobile") => {
+    if (mode === "desktop") {
+      setDesktopDockHeight(330);
+      try {
+        window.localStorage.setItem("remix_desktop_dock_h", "330");
+      } catch {
+        // ignore storage errors
+      }
+      showToast("اندازه تایم‌لاین به حالت پیش‌فرض بازگشت.");
+    } else {
+      setMobilePreviewHeight(180);
+      try {
+        window.localStorage.setItem("remix_mobile_preview_h", "180");
+      } catch {
+        // ignore storage errors
+      }
+      showToast("اندازه پیش‌نمایش و تایم‌لاین موبایل بازنشانی شد.");
     }
   };
 
@@ -5234,11 +5558,22 @@ export default function App() {
     />
   );
 
+  const renderedDesktopDrawerTab = desktopDrawerTab ?? lastDesktopDrawerTab;
+  const isDesktopDrawerOpen =
+    desktopDrawerTab !== null && desktopWorkspaceMode === "editor";
   const isDesktopAiDrawer =
+    renderedDesktopDrawerTab === "ai" ||
+    renderedDesktopDrawerTab === "motion" ||
+    renderedDesktopDrawerTab === "shorts" ||
+    renderedDesktopDrawerTab === "retention";
+  const isDesktopAiRailActive =
     desktopDrawerTab === "ai" ||
     desktopDrawerTab === "motion" ||
     desktopDrawerTab === "shorts" ||
     desktopDrawerTab === "retention";
+  const renderedMobileSheetTab = mobileSheetTab ?? lastMobileSheetTab;
+  const isMobileSheetOpen = mobileMode === "edit" && mobileSheetTab !== null;
+  const isMobileAiOpen = mobileMode === "ai";
 
   const drawerTitleMap: Record<DrawerTab, string> = {
     segments: "لیست بخش‌ها",
@@ -5246,6 +5581,7 @@ export default function App() {
     motion: "موشن‌گرافیک هوشمند",
     shorts: "سازنده شورتز",
     retention: "قلاب و نگه‌داری",
+    cast: "شناخت افراد",
     facecam: "استودیو فیس‌کم",
     subtitles: "متن و زیرنویس",
     tools: "ابزارها، میم و افکت",
@@ -5255,6 +5591,7 @@ export default function App() {
     const drag = dockDragRef.current;
     if (!drag) return;
     dockDragRef.current = null;
+    setResizingDockMode(null);
     try {
       if (drag.mode === "desktop") {
         window.localStorage.setItem("remix_desktop_dock_h", String(desktopDockHeight));
@@ -5384,7 +5721,7 @@ export default function App() {
           {/* Desktop Slim Right CapCut Icon Rail */}
           <aside
             aria-label="ابزارهای سریع"
-            className="hidden lg:flex w-[64px] shrink-0 flex-col items-center py-2.5 gap-1 bg-[#140F0D] border-l border-amber-200/[0.09] select-none overflow-y-auto"
+            className="hidden lg:flex w-[58px] shrink-0 flex-col items-center py-1.5 gap-0.5 bg-[#140F0D] border-l border-amber-200/[0.09] select-none overflow-y-auto"
           >
             {(
               [
@@ -5395,6 +5732,7 @@ export default function App() {
                 { id: "tools" as DrawerTab, subTool: "meme" as ToolSubTab, label: "میم", icon: Smile },
                 { id: "facecam" as DrawerTab, label: "فیس‌کم", icon: Camera },
                 { id: "tools" as DrawerTab, subTool: "fx" as ToolSubTab, label: "افکت", icon: Sparkles },
+                { id: "cast" as DrawerTab, label: "افراد", icon: Users },
               ]
             ).map((item) => {
               const Icon = item.icon;
@@ -5411,7 +5749,7 @@ export default function App() {
                     setDesktopWorkspaceMode("editor");
                     openDesktopRail(item.id, item.subTool);
                   }}
-                  className={`w-[52px] h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 text-[10px] font-medium transition-colors cursor-pointer shrink-0 ${
+                  className={`w-[52px] h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 text-[10px] font-medium studio-tool-btn cursor-pointer shrink-0 ${
                     desktopWorkspaceMode === "editor" && isActive
                       ? "bg-amber-500/18 text-amber-200 ring-1 ring-amber-400/25"
                       : "text-amber-100/55 hover:text-[#FBF4ED] hover:bg-amber-100/[0.06]"
@@ -5432,8 +5770,8 @@ export default function App() {
                 setDesktopWorkspaceMode("editor");
                 openDesktopRail("ai");
               }}
-              className={`w-[52px] h-[56px] rounded-xl flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors cursor-pointer shrink-0 ${
-                desktopWorkspaceMode === "editor" && isDesktopAiDrawer
+              className={`w-[52px] h-[56px] rounded-xl flex flex-col items-center justify-center gap-1 text-[10px] font-semibold studio-tool-btn cursor-pointer shrink-0 ${
+                desktopWorkspaceMode === "editor" && isDesktopAiRailActive
                   ? "bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/45"
                   : "text-amber-400 hover:text-amber-200 hover:bg-amber-500/12"
               }`}
@@ -5449,7 +5787,7 @@ export default function App() {
               onClick={() =>
                 setDesktopWorkspaceMode((m) => (m === "tadvinbin" ? "editor" : "tadvinbin"))
               }
-              className={`w-[52px] h-[56px] rounded-xl flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors cursor-pointer shrink-0 ${
+              className={`w-[52px] h-[56px] rounded-xl flex flex-col items-center justify-center gap-1 text-[10px] font-semibold studio-tool-btn cursor-pointer shrink-0 ${
                 desktopWorkspaceMode === "tadvinbin"
                   ? "bg-[#D62839] text-white ring-1 ring-rose-300/45"
                   : "text-rose-300 hover:text-rose-100 hover:bg-rose-500/15"
@@ -5484,6 +5822,13 @@ export default function App() {
                   initialTab={tadvinBinTab}
                   activeStyleBridge={activeStyleBridge}
                   onSetActiveStyleBridge={setActiveStyleBridge}
+                  castGroups={castGroups}
+                  activeCastGroupId={activeCastSelection?.groupId ?? null}
+                  activeCastPersonIds={activeCastPersonIds}
+                  castContext={activeCastContext}
+                  onAddOrUpdateCastGroup={handleAddOrUpdateCastGroup}
+                  onDeleteCastGroup={handleDeleteCastGroup}
+                  onSelectActiveCast={handleSelectActiveCast}
                   onClose={() => {
                     if (typeof window !== "undefined" && window.innerWidth < 1024) {
                       setMobileMode("edit");
@@ -5498,76 +5843,88 @@ export default function App() {
           )}
 
           {/* Desktop Collapsible Drawer (default CLOSED so hero preview & timeline dominate) */}
-          {desktopDrawerTab && desktopWorkspaceMode === "editor" && (
-            <aside
-              data-testid="desktop-tool-drawer"
-              className="hidden lg:flex w-[340px] xl:w-[360px] shrink-0 flex-col bg-[#1A1310] border-l border-amber-200/[0.09] overflow-hidden"
-            >
-              <div className="h-10 shrink-0 px-3 flex items-center justify-between border-b border-amber-200/[0.09] bg-[#140F0D]">
-                <span className="text-[12px] font-bold text-[#FBF4ED]">
-                  {isDesktopAiDrawer ? "هوش مصنوعی" : drawerTitleMap[desktopDrawerTab]}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setDesktopDrawerTab(null)}
-                  aria-label="بستن پنل"
-                  className="p-1 text-amber-100/55 hover:text-[#FBF4ED] rounded-md hover:bg-amber-100/[0.08] cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              {isDesktopAiDrawer && (
-                <div className="shrink-0 p-2 border-b border-amber-200/[0.09] bg-[#120D0B]">
-                  <div className="grid grid-cols-4 gap-1 bg-amber-100/[0.05] p-0.5 rounded-lg">
-                    {(
-                      [
-                        { id: "ai", label: "ویرایش" },
-                        { id: "motion", label: "موشن" },
-                        { id: "shorts", label: "شورتز" },
-                        { id: "retention", label: "قلاب" },
-                      ] as Array<{ id: AiSubTab; label: string }>
-                    ).map((sub) => (
-                      <button
-                        key={sub.id}
-                        type="button"
-                        data-testid={`desktop-ai-subtab-${sub.id}`}
-                        onClick={() => {
-                          setAiDrawerSubTab(sub.id);
-                          setDesktopDrawerTab(sub.id);
-                        }}
-                        className={`h-7 text-[11px] font-semibold rounded-md cursor-pointer transition-colors ${
-                          desktopDrawerTab === sub.id
-                            ? "bg-amber-500 text-[#140D08] font-bold"
-                            : "text-amber-100/60 hover:text-[#FBF4ED]"
-                        }`}
-                      >
-                        {sub.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="flex-1 min-h-0 overflow-hidden">
-                {desktopDrawerTab === "segments" ? (
-                  renderSegmentsManager()
-                ) : (
-                  <LibrarySidebar
-                    activeTab={desktopDrawerTab}
-                    onChangeTab={(t) => {
-                      if (t === "ai" || t === "motion" || t === "shorts" || t === "retention") {
-                        setAiDrawerSubTab(t);
-                      }
-                      setDesktopDrawerTab(t);
+          <div
+            data-testid="desktop-tool-drawer"
+            data-state={isDesktopDrawerOpen ? "open" : "closed"}
+            aria-hidden={!isDesktopDrawerOpen}
+            inert={!isDesktopDrawerOpen}
+            className={`studio-drawer-shell shrink-0 min-h-0 overflow-hidden ${
+              desktopWorkspaceMode === "editor" ? "hidden lg:grid" : "hidden"
+            }`}
+          >
+            <div className="min-w-0 min-h-0 overflow-hidden flex">
+              <aside className="studio-drawer-inner w-[340px] xl:w-[360px] shrink-0 h-full flex flex-col bg-[#1A1310] border-l border-amber-200/[0.09] overflow-hidden">
+                <div className="h-10 shrink-0 px-3 flex items-center justify-between border-b border-amber-200/[0.09] bg-[#140F0D]">
+                  <span className="text-[12px] font-bold text-[#FBF4ED]">
+                    {isDesktopAiDrawer ? "هوش مصنوعی" : drawerTitleMap[renderedDesktopDrawerTab]}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDesktopDrawerTab(null);
+                      setDesktopRailKey(null);
                     }}
-                    hideTabs
-                    {...sharedSidebarProps}
-                  />
+                    aria-label="بستن پنل"
+                    className="p-1 text-amber-100/55 hover:text-[#FBF4ED] rounded-md hover:bg-amber-100/[0.08] cursor-pointer studio-tool-btn"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {isDesktopAiDrawer && (
+                  <div className="shrink-0 p-2 border-b border-amber-200/[0.09] bg-[#120D0B]">
+                    <div className="grid grid-cols-4 gap-1 bg-amber-100/[0.05] p-0.5 rounded-lg">
+                      {(
+                        [
+                          { id: "ai", label: "ویرایش" },
+                          { id: "motion", label: "موشن" },
+                          { id: "shorts", label: "شورتز" },
+                          { id: "retention", label: "قلاب" },
+                        ] as Array<{ id: AiSubTab; label: string }>
+                      ).map((sub) => (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          data-testid={`desktop-ai-subtab-${sub.id}`}
+                          onClick={() => {
+                            setAiDrawerSubTab(sub.id);
+                            setDesktopDrawerTab(sub.id);
+                          }}
+                          className={`h-7 text-[11px] font-semibold rounded-md cursor-pointer studio-tool-btn ${
+                            renderedDesktopDrawerTab === sub.id
+                              ? "bg-amber-500 text-[#140D08] font-bold"
+                              : "text-amber-100/60 hover:text-[#FBF4ED]"
+                          }`}
+                        >
+                          {sub.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 )}
-              </div>
-            </aside>
-          )}
+
+                <div className="flex-1 min-h-0 overflow-hidden">
+                  {renderedDesktopDrawerTab === "segments" ? (
+                    <div className="h-full studio-panel-enter">
+                      {renderSegmentsManager()}
+                    </div>
+                  ) : (
+                    <LibrarySidebar
+                      activeTab={renderedDesktopDrawerTab}
+                      onChangeTab={(t) => {
+                        if (t === "ai" || t === "motion" || t === "shorts" || t === "retention") {
+                          setAiDrawerSubTab(t);
+                        }
+                        setDesktopDrawerTab(t);
+                      }}
+                      hideTabs
+                      {...sharedSidebarProps}
+                    />
+                  )}
+                </div>
+              </aside>
+            </div>
+          </div>
 
           {/* Hero Preview Monitor (Uncluttered CapCut / VN Canvas) */}
           <section
@@ -5609,11 +5966,22 @@ export default function App() {
               onDeleteProxy={(id) => void handleDeleteProxy(id)}
               onClearAllProxies={() => void handleClearAllProxies()}
               onRelinkOriginal={() => fileInputRef.current?.click()}
+              aspectRatio={aspectRatio}
+              onChangeAspectRatio={setAspectRatio}
+              lastSavedLabel={
+                lastSavedAt
+                  ? new Date(lastSavedAt).toLocaleTimeString("fa-IR", {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })
+                  : null
+              }
+              onOpenHistory={() => setProjectModalOpen(true)}
             />
 
             <div
               ref={previewStageRef}
-              className="relative shrink-0 lg:flex-1 lg:min-h-0 flex items-center justify-center p-2 sm:p-3 lg:p-5 overflow-hidden"
+              className="relative shrink-0 lg:flex-1 lg:min-h-0 flex items-center justify-center p-1 sm:p-1.5 lg:p-2 overflow-hidden"
               style={
                 typeof window !== "undefined" && window.innerWidth < 1024
                   ? { height: `${mobilePreviewHeight}px` }
@@ -5782,21 +6150,105 @@ export default function App() {
             <div
               role="separator"
               aria-orientation="horizontal"
-              aria-label="تنظیم اندازه پیش‌نمایش و تایم‌لاین موبایل"
+              aria-label="بالا یا پایین بکشید برای تغییر اندازه تایم‌لاین و پیش‌نمایش"
               data-testid="mobile-dock-resizer"
+              title="نگه دارید و بالا/پایین بکشید · دوبار کلیک برای بازنشانی"
               onPointerDown={(e) => handleDockDragStart("mobile", e)}
               onPointerMove={handleDockDragMove}
               onPointerUp={handleDockDragEnd}
               onPointerCancel={handleDockDragEnd}
-              className="lg:hidden h-2 shrink-0 flex items-center justify-center bg-[#110D0B] cursor-ns-resize touch-none"
+              onDoubleClick={() => handleDockDoubleClickReset("mobile")}
+              className={`lg:hidden relative h-3.5 shrink-0 flex items-center justify-center border-y border-amber-200/[0.12] cursor-ns-resize touch-none transition-colors ${
+                resizingDockMode === "mobile"
+                  ? "bg-amber-500/25"
+                  : "bg-[#110D0B] hover:bg-amber-500/15"
+              }`}
             >
-              <div className="w-9 h-0.5 rounded-full bg-amber-200/30" />
+              <div
+                className={`px-3 h-2.5 rounded-full flex items-center justify-center gap-1 transition-colors ${
+                  resizingDockMode === "mobile"
+                    ? "bg-amber-400 text-[#140D08]"
+                    : "bg-amber-200/20 text-amber-100/80"
+                }`}
+              >
+                <GripHorizontal className="w-4 h-3" />
+              </div>
+              {resizingDockMode === "mobile" && (
+                <span
+                  dir="rtl"
+                  className="pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-md bg-amber-400 text-[#140D08] text-[10px] font-bold whitespace-nowrap shadow-lg z-50"
+                >
+                  تصویر: <span dir="ltr" className="tabular-nums">{mobilePreviewHeight}px</span>
+                </span>
+              )}
             </div>
 
-            {/* Mobile Lower Region: CapCut Timeline (Edit Mode) OR AI Suite (AI Mode) */}
+            {/* Mobile Lower Region: Persistent CapCut Timeline + Smooth CSS-animated Tool Sheet & AI Overlays */}
             <div className="lg:hidden flex-1 min-h-0 flex flex-col overflow-hidden">
-              {mobileMode === "ai" ? (
-                <div className="flex-1 min-h-0 flex flex-col bg-[#140F0D] overflow-hidden">
+              <div className="relative isolate flex-1 min-h-0 overflow-hidden">
+                <div className="relative z-0 isolate h-full w-full overflow-hidden">
+                  <CapCutTimeline
+                    {...sharedTimelineProps}
+                    timelinePanelHeight={(() => {
+                      const vh = typeof window !== "undefined" ? window.innerHeight : 720;
+                      return Math.max(140, Math.min(Math.max(480, Math.floor(vh * 0.65)), vh - 214 - mobilePreviewHeight));
+                    })()}
+                    onChangeTimelinePanelHeight={(h) => {
+                      const vh = typeof window !== "undefined" ? window.innerHeight : 720;
+                      const maxPrev = Math.max(360, Math.floor(vh * 0.56));
+                      setMobilePreviewHeight(Math.max(96, Math.min(maxPrev, vh - 214 - h)));
+                    }}
+                    timelinePanelMin={140}
+                    timelinePanelMax={typeof window !== "undefined" ? Math.max(320, window.innerHeight - 300) : 480}
+                  />
+                </div>
+
+                {/* Mobile Tool Sheet Overlay */}
+                <div
+                  data-testid="mobile-tool-sheet"
+                  data-state={isMobileSheetOpen ? "open" : "closed"}
+                  aria-hidden={!isMobileSheetOpen}
+                  inert={!isMobileSheetOpen}
+                  className="studio-sheet-layer absolute inset-0 z-20 flex flex-col bg-[#140F0D] overflow-hidden"
+                >
+                  <div className="h-9 shrink-0 px-3 flex items-center justify-between border-b border-amber-200/[0.09] bg-[#1A1310]">
+                    <span className="text-[12px] font-bold text-[#FBF4ED]">
+                      {drawerTitleMap[renderedMobileSheetTab]}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMobileSheetTab(null)}
+                      aria-label="بستن پنل"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] text-amber-100/80 bg-amber-100/[0.08] hover:bg-amber-100/[0.15] rounded-md cursor-pointer studio-tool-btn"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      بستن
+                    </button>
+                  </div>
+                  <div className="flex-1 min-h-0 overflow-hidden">
+                    {renderedMobileSheetTab === "segments" ? (
+                      <div className="h-full studio-panel-enter">
+                        {renderSegmentsManager()}
+                      </div>
+                    ) : (
+                      <LibrarySidebar
+                        activeTab={renderedMobileSheetTab}
+                        onChangeTab={(t) => setMobileSheetTab(t)}
+                        hideTabs
+                        {...sharedSidebarProps}
+                      />
+                    )}
+                  </div>
+                </div>
+
+                {/* Mobile AI Suite Overlay */}
+                <div
+                  data-testid="mobile-ai-sheet"
+                  data-state={isMobileAiOpen ? "open" : "closed"}
+                  aria-hidden={!isMobileAiOpen}
+                  inert={!isMobileAiOpen}
+                  className="studio-sheet-layer absolute inset-0 z-30 flex flex-col bg-[#140F0D] overflow-hidden"
+                >
                   <div className="shrink-0 p-2 border-b border-amber-200/[0.09]">
                     <div className="grid grid-cols-4 gap-1 bg-amber-100/[0.05] p-0.5 rounded-lg">
                       {(
@@ -5812,7 +6264,7 @@ export default function App() {
                           type="button"
                           data-testid={`mobile-ai-subtab-${sub.id}`}
                           onClick={() => setAiDrawerSubTab(sub.id)}
-                          className={`h-8 text-[11px] font-semibold rounded-md cursor-pointer transition-colors ${
+                          className={`h-8 text-[11px] font-semibold rounded-md cursor-pointer studio-tool-btn ${
                             aiDrawerSubTab === sub.id
                               ? "bg-amber-500 text-[#140D08] font-bold"
                               : "text-amber-100/60 hover:text-[#FBF4ED]"
@@ -5836,50 +6288,7 @@ export default function App() {
                     />
                   </div>
                 </div>
-              ) : mobileSheetTab ? (
-                <div className="flex-1 min-h-0 flex flex-col bg-[#140F0D] overflow-hidden">
-                  <div className="h-9 shrink-0 px-3 flex items-center justify-between border-b border-amber-200/[0.09] bg-[#1A1310]">
-                    <span className="text-[12px] font-bold text-[#FBF4ED]">
-                      {drawerTitleMap[mobileSheetTab]}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setMobileSheetTab(null)}
-                      aria-label="بستن پنل"
-                      className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] text-amber-100/80 bg-amber-100/[0.08] rounded-md cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                      بستن
-                    </button>
-                  </div>
-                  <div className="flex-1 min-h-0 overflow-hidden">
-                    {mobileSheetTab === "segments" ? (
-                      renderSegmentsManager()
-                    ) : (
-                      <LibrarySidebar
-                        activeTab={mobileSheetTab}
-                        onChangeTab={(t) => setMobileSheetTab(t)}
-                        hideTabs
-                        {...sharedSidebarProps}
-                      />
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <CapCutTimeline
-                  {...sharedTimelineProps}
-                  timelinePanelHeight={(() => {
-                    const vh = typeof window !== "undefined" ? window.innerHeight : 720;
-                    return Math.max(160, Math.min(480, vh - 208 - mobilePreviewHeight));
-                  })()}
-                  onChangeTimelinePanelHeight={(h) => {
-                    const vh = typeof window !== "undefined" ? window.innerHeight : 720;
-                    setMobilePreviewHeight(Math.max(120, Math.min(360, vh - 208 - h)));
-                  }}
-                  timelinePanelMin={160}
-                  timelinePanelMax={typeof window !== "undefined" ? Math.max(300, window.innerHeight - 328) : 440}
-                />
-              )}
+              </div>
 
               {/* CapCut Mobile Horizontal Scrollable Tool Strip */}
               {mobileMode === "edit" && (
@@ -5887,7 +6296,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleSplitSelectedAtPlayhead}
-                    className="min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] text-amber-50/85 hover:bg-amber-100/[0.06] rounded-lg cursor-pointer shrink-0"
+                    className="min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] text-amber-50/85 hover:bg-amber-100/[0.06] rounded-lg cursor-pointer shrink-0 studio-tool-btn"
                   >
                     <Scissors className="w-4 h-4" />
                     <span>برش</span>
@@ -5895,7 +6304,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => openMobileSheet("tools", "sfx")}
-                    className="min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] text-amber-50/85 hover:bg-amber-100/[0.06] rounded-lg cursor-pointer shrink-0"
+                    className="min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] text-amber-50/85 hover:bg-amber-100/[0.06] rounded-lg cursor-pointer shrink-0 studio-tool-btn"
                   >
                     <Music2 className="w-4 h-4" />
                     <span>صدا</span>
@@ -5903,7 +6312,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => openMobileSheet("subtitles")}
-                    className={`min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] rounded-lg cursor-pointer shrink-0 ${
+                    className={`min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] rounded-lg cursor-pointer shrink-0 studio-tool-btn ${
                       mobileSheetTab === "subtitles" ? "text-amber-300 bg-amber-500/12" : "text-amber-50/85"
                     }`}
                   >
@@ -5913,7 +6322,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => openMobileSheet("tools", "meme")}
-                    className="min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] text-amber-50/85 hover:bg-amber-100/[0.06] rounded-lg cursor-pointer shrink-0"
+                    className="min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] text-amber-50/85 hover:bg-amber-100/[0.06] rounded-lg cursor-pointer shrink-0 studio-tool-btn"
                   >
                     <Smile className="w-4 h-4" />
                     <span>میم</span>
@@ -5921,7 +6330,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => openMobileSheet("facecam")}
-                    className={`min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] rounded-lg cursor-pointer shrink-0 ${
+                    className={`min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] rounded-lg cursor-pointer shrink-0 studio-tool-btn ${
                       mobileSheetTab === "facecam" ? "text-amber-300 bg-amber-500/12" : "text-amber-50/85"
                     }`}
                   >
@@ -5931,7 +6340,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => openMobileSheet("tools", "fx")}
-                    className={`min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] rounded-lg cursor-pointer shrink-0 ${
+                    className={`min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] rounded-lg cursor-pointer shrink-0 studio-tool-btn ${
                       mobileSheetTab === "tools" ? "text-amber-300 bg-amber-500/12" : "text-amber-50/85"
                     }`}
                   >
@@ -5940,8 +6349,19 @@ export default function App() {
                   </button>
                   <button
                     type="button"
+                    data-testid="mobile-tool-cast"
+                    onClick={() => openMobileSheet("cast")}
+                    className={`min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] rounded-lg cursor-pointer shrink-0 studio-tool-btn ${
+                      mobileSheetTab === "cast" ? "text-amber-300 bg-amber-500/12" : "text-amber-50/85"
+                    }`}
+                  >
+                    <Users className="w-4 h-4" />
+                    <span>افراد</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => openMobileSheet("segments")}
-                    className={`min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] rounded-lg cursor-pointer shrink-0 ${
+                    className={`min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] rounded-lg cursor-pointer shrink-0 studio-tool-btn ${
                       mobileSheetTab === "segments" ? "text-amber-300 bg-amber-500/12" : "text-amber-50/85"
                     }`}
                   >
@@ -5952,7 +6372,7 @@ export default function App() {
                     type="button"
                     disabled={!selection}
                     onClick={handleDeleteSelectedPermanent}
-                    className="min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] text-red-400 disabled:opacity-30 rounded-lg cursor-pointer shrink-0"
+                    className="min-w-[58px] h-full flex flex-col items-center justify-center gap-1 text-[10px] text-red-400 disabled:opacity-30 rounded-lg cursor-pointer shrink-0 studio-tool-btn"
                   >
                     <Trash2 className="w-4 h-4" />
                     <span>حذف</span>
@@ -5963,21 +6383,53 @@ export default function App() {
           </section>
         </div>
 
-        {/* Desktop Full-Width Splitter Handle */}
+        {/* Desktop Full-Width Splitter Handle (Press & drag up/down to resize timeline vs preview) */}
         <div
           role="separator"
           aria-orientation="horizontal"
-          aria-label="تنظیم ارتفاع تایم‌لاین دسکتاپ"
+          aria-label="بالا یا پایین بکشید برای تغییر اندازه تایم‌لاین و تصویر"
           data-testid="desktop-dock-resizer"
+          title="نگه دارید و بالا/پایین بکشید · دوبار کلیک برای بازنشانی"
           onPointerDown={(e) => handleDockDragStart("desktop", e)}
           onPointerMove={handleDockDragMove}
           onPointerUp={handleDockDragEnd}
           onPointerCancel={handleDockDragEnd}
+          onDoubleClick={() => handleDockDoubleClickReset("desktop")}
           className={`${
             desktopWorkspaceMode === "tadvinbin" ? "hidden" : "hidden lg:flex"
-          } h-2 shrink-0 items-center justify-center bg-[#110D0B] hover:bg-amber-500/20 border-t border-amber-200/[0.09] cursor-ns-resize touch-none transition-colors group`}
+          } relative h-3 shrink-0 items-center justify-center border-t border-amber-200/[0.12] cursor-ns-resize touch-none transition-colors group ${
+            resizingDockMode === "desktop"
+              ? "bg-amber-500/25"
+              : "bg-[#110D0B] hover:bg-amber-500/15"
+          }`}
         >
-          <GripHorizontal className="w-4 h-3 text-amber-200/40 group-hover:text-amber-300" />
+          <span
+            className={`inline-flex items-center gap-1 px-2.5 h-2.5 rounded-full text-[9px] font-semibold transition-colors ${
+              resizingDockMode === "desktop"
+                ? "bg-amber-400 text-[#140D08]"
+                : "bg-amber-200/15 text-amber-200/70 group-hover:bg-amber-400/30 group-hover:text-amber-100"
+            }`}
+          >
+            <GripHorizontal className="w-4 h-3" />
+          </span>
+          {resizingDockMode === "desktop" && (
+            <span
+              dir="rtl"
+              className="pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-md bg-amber-400 text-[#140D08] text-[10.5px] font-bold whitespace-nowrap shadow-lg z-50"
+            >
+              تایم‌لاین:{" "}
+              <span dir="ltr" className="tabular-nums">
+                {desktopDockHeight}px
+              </span>{" "}
+              ·{" "}
+              <span dir="ltr" className="tabular-nums">
+                {typeof window !== "undefined"
+                  ? Math.round((desktopDockHeight / Math.max(1, window.innerHeight)) * 100)
+                  : 40}
+                %
+              </span>
+            </span>
+          )}
         </div>
 
         {/* Desktop Full-Width Bottom CapCut Filmstrip Timeline */}
@@ -5992,8 +6444,10 @@ export default function App() {
             {...sharedTimelineProps}
             timelinePanelHeight={desktopDockHeight}
             onChangeTimelinePanelHeight={setDesktopDockHeight}
-            timelinePanelMin={200}
-            timelinePanelMax={540}
+            timelinePanelMin={140}
+            timelinePanelMax={
+              typeof window !== "undefined" ? Math.max(540, Math.floor(window.innerHeight * 0.72)) : 580
+            }
           />
         </div>
       </main>
@@ -6011,7 +6465,7 @@ export default function App() {
             setMobileMode("edit");
             setMobileSheetTab(null);
           }}
-          className={`rounded-xl flex items-center justify-center gap-1.5 text-[12px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+          className={`rounded-xl flex items-center justify-center gap-1.5 text-[12px] font-bold studio-tool-btn cursor-pointer whitespace-nowrap ${
             mobileMode === "edit"
               ? "bg-amber-100/[0.12] text-[#FBF4ED]"
               : "text-amber-100/50 hover:text-[#FBF4ED]"
@@ -6025,7 +6479,7 @@ export default function App() {
           type="button"
           data-testid="mobile-mode-ai"
           onClick={() => setMobileMode("ai")}
-          className={`relative rounded-xl flex items-center justify-center gap-1.5 text-[12px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+          className={`relative rounded-xl flex items-center justify-center gap-1.5 text-[12px] font-bold studio-tool-btn cursor-pointer whitespace-nowrap ${
             mobileMode === "ai"
               ? "bg-amber-500/22 text-amber-200 ring-1 ring-amber-400/40"
               : "text-amber-100/50 hover:text-[#FBF4ED]"
@@ -6039,7 +6493,7 @@ export default function App() {
           type="button"
           data-testid="mobile-mode-tadvinbin"
           onClick={() => setMobileMode("tadvinbin")}
-          className={`relative rounded-xl flex items-center justify-center gap-1.5 text-[12px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+          className={`relative rounded-xl flex items-center justify-center gap-1.5 text-[12px] font-bold studio-tool-btn cursor-pointer whitespace-nowrap ${
             mobileMode === "tadvinbin"
               ? "bg-[#D62839]/90 text-white ring-1 ring-rose-300/45"
               : "text-amber-100/50 hover:text-[#FBF4ED]"
@@ -6259,6 +6713,31 @@ export default function App() {
                 );
               });
             }}
+            allProjects={projectsList}
+            activeProjectId={activeProjectId}
+            workspaceHistory={workspaceHistory}
+            onOpenProject={(id) => {
+              void handleOpenProject(id);
+              setProjectModalOpen(false);
+            }}
+            onDeleteProject={(id) => void handleMoveProjectToTrash(id)}
+            onCreateNewProject={() => {
+              void handleCreateProject({
+                name: `پروژه جدید ${new Date().toLocaleTimeString("fa-IR", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}`,
+                aspectRatio,
+                channelMode,
+                isDemoMode: false,
+              });
+              setProjectModalOpen(false);
+            }}
+            onSaveWorkspaceCheckpoint={handleSaveWorkspaceCheckpoint}
+            onRestoreWorkspaceHistory={(entry) => void handleRestoreWorkspaceHistory(entry)}
+            onDeleteWorkspaceHistory={handleDeleteWorkspaceHistory}
+            onRenameWorkspaceHistory={handleRenameWorkspaceHistory}
+            onClearWorkspaceHistory={handleClearWorkspaceHistory}
           />
         )}
       </Suspense>

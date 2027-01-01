@@ -23,6 +23,7 @@ interface PromptAssistantViewProps {
   onSavePrompts: (analysisId: string, promptPack: PromptPack) => void;
   onStartNew: () => void;
   onSendToEditor?: (prompt: string) => void;
+  castContext?: string;
 }
 
 const PROMPT_FIELDS: Array<{
@@ -70,6 +71,7 @@ export function PromptAssistantView({
   onSavePrompts,
   onStartNew,
   onSendToEditor,
+  castContext = "",
 }: PromptAssistantViewProps) {
   const structuredItems = useMemo(
     () =>
@@ -117,6 +119,7 @@ export function PromptAssistantView({
           report: selected.report,
           blueprint: selected.blueprint,
           customDirection: direction.trim(),
+          castContext,
         },
         { timeoutMs: 110_000, contextLabel: "تولید پرامپت‌ها" }
       );

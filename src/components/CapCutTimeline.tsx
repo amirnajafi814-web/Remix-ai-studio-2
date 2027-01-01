@@ -397,8 +397,61 @@ export function CapCutTimeline({
 
   const orderedTracks = useMemo(() => ensureTracks(tracks), [tracks]);
   const safeDuration = Math.max(1, duration);
-  const pxPerSecond = 26 * zoom;
-  const totalWidth = Math.max(760, Math.ceil(safeDuration * pxPerSecond));
+  const clampedZoom = Math.max(0.02, Math.min(6, zoom));
+  const pxPerSecond = 26 * clampedZoom;
+  const totalWidth = Math.max(560, Math.ceil(safeDuration * pxPerSecond));
+
+  const stepZoom = (direction: "in" | "out") => {
+    const next =
+      direction === "in"
+        ? clampedZoom * (clampedZoom < 0.2 ? 1.55 : 1.32)
+        : clampedZoom / (clampedZoom < 0.25 ? 1.55 : 1.32);
+    onZoomChange(Number(Math.max(0.02, Math.min(6, next)).toFixed(3)));
+  };
+
+  const handleTimelineFitLocal = () => {
+    if (onZoomFit) {
+      onZoomFit();
+      return;
+    }
+    const scroller = scrollAreaRef.current;
+    const avail = scroller ? Math.max(240, scroller.clientWidth - headerWidth - 40) : 760;
+    const ideal = avail / Math.max(1, safeDuration * 26);
+    onZoomChange(Number(Math.max(0.02, Math.min(4.5, ideal)).toFixed(3)));
+  };
+
+  const pinchDistRef = useRef<{ dist: number; startZoom: number } | null>(null);
+
+  const handleTimelineWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+      const next = Math.max(0.02, Math.min(6, clampedZoom * factor));
+      onZoomChange(Number(next.toFixed(3)));
+    }
+  };
+
+  const handleTimelineTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchDistRef.current = { dist: Math.hypot(dx, dy), startZoom: clampedZoom };
+    }
+  };
+
+  const handleTimelineTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2 && pinchDistRef.current && pinchDistRef.current.dist > 10) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const ratio = Math.hypot(dx, dy) / pinchDistRef.current.dist;
+      const next = Math.max(0.02, Math.min(6, pinchDistRef.current.startZoom * ratio));
+      onZoomChange(Number(next.toFixed(3)));
+    }
+  };
+
+  const handleTimelineTouchEnd = () => {
+    pinchDistRef.current = null;
+  };
 
   const keptSec = useMemo(() => getKeptDuration(segments), [segments]);
   const removedSec = useMemo(() => getRemovedDuration(segments), [segments]);
@@ -514,32 +567,29 @@ export function CapCutTimeline({
   }, []);
 
   const { majorTicks, minorTicks } = useMemo(() => {
-    const majorStep =
-      zoom >= 3.0
-        ? 1
-        : zoom >= 1.8
-        ? 2
-        : zoom >= 0.9
-        ? 5
-        : zoom >= 0.45
-        ? 10
-        : 30;
-    const minorStep = majorStep >= 10 ? majorStep / 5 : majorStep / 2;
+    // Choose a clean tick interval based on actual pixel spacing so long videos (10m-3h) stay crisp and never overlap
+    const targetMajorPx = 88;
+    const minMajorSec = targetMajorPx / Math.max(0.4, pxPerSecond);
+    const niceSteps = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800];
+    const majorStep = niceSteps.find((s) => s >= minMajorSec) ?? 1800;
+    const minorStep = majorStep >= 60 ? majorStep / 4 : majorStep >= 10 ? majorStep / 5 : majorStep / 2;
     const major: number[] = [];
     const minor: number[] = [];
-    for (let t = 0; t <= safeDuration + 0.001; t += majorStep) {
+    const maxMajorCount = 160;
+    const safeMajorStep = safeDuration / majorStep > maxMajorCount ? Math.ceil(safeDuration / maxMajorCount / 60) * 60 : majorStep;
+    for (let t = 0; t <= safeDuration + 0.001; t += safeMajorStep) {
       major.push(Number(t.toFixed(2)));
     }
-    if (minorStep >= 0.5 && safeDuration / minorStep <= 240) {
+    if (minorStep >= 0.5 && safeDuration / minorStep <= 320) {
       for (let t = minorStep; t < safeDuration; t += minorStep) {
         const rounded = Number(t.toFixed(2));
-        if (!major.some((m) => Math.abs(m - rounded) < 0.01)) {
+        if (!major.some((m) => Math.abs(m - rounded) < 0.05)) {
           minor.push(rounded);
         }
       }
     }
     return { majorTicks: major, minorTicks: minor };
-  }, [safeDuration, zoom]);
+  }, [safeDuration, pxPerSecond]);
 
   const trackHasItems = (kind: TimelineTrackKind): boolean => {
     switch (kind) {
@@ -1130,181 +1180,240 @@ export function CapCutTimeline({
             {formatTimecode(keptSec)}
           </span>
 
-          {/* Mobile compact zoom controls */}
-          <div className="flex sm:hidden items-center gap-0.5">
+          <div className="hidden sm:flex items-center gap-1 bg-[#120D0B] border border-amber-200/[0.1] rounded-lg px-1.5 py-0.5">
             <button
               type="button"
-              onClick={() => onZoomChange(Math.max(0.25, Number((zoom - 0.35).toFixed(2))))}
-              className="p-1 text-slate-300 bg-white/[0.06] rounded cursor-pointer"
+              data-testid="timeline-fit-btn"
+              onClick={handleTimelineFitLocal}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-bold text-amber-200/85 hover:text-[#140D08] hover:bg-amber-400 rounded cursor-pointer transition-colors"
+              title="نمایش کل ویدیو در یک صفحه (Fit)"
+            >
+              <Maximize2 className="w-3 h-3" />
+              <span className="hidden xl:inline">کل</span>
+            </button>
+            <button
+              type="button"
+              data-testid="timeline-zoom-out-btn"
+              onClick={() => stepZoom("out")}
+              className="p-0.5 text-amber-100/80 hover:text-white hover:bg-white/[0.1] rounded cursor-pointer"
               aria-label="کوچک‌نمایی تایم‌لاین"
+              title="کوچک‌نمایی (Zoom Out)"
             >
-              <ZoomOut className="w-3 h-3" />
+              <ZoomOut className="w-3.5 h-3.5" />
             </button>
-            <button
-              type="button"
-              onClick={() => onZoomChange(Math.min(4.5, Number((zoom + 0.35).toFixed(2))))}
-              className="p-1 text-slate-300 bg-white/[0.06] rounded cursor-pointer"
-              aria-label="بزرگ‌نمایی تایم‌لاین"
-            >
-              <ZoomIn className="w-3 h-3" />
-            </button>
-          </div>
-
-          <div className="hidden sm:flex items-center gap-1">
-            {onZoomFit && (
-              <button
-                type="button"
-                onClick={onZoomFit}
-                className="p-1 text-slate-400 hover:text-white bg-white/[0.05] rounded cursor-pointer"
-                title="تنظیم بزرگ‌نمایی روی کل ویدیو"
-              >
-                <Maximize2 className="w-3 h-3" />
-              </button>
-            )}
-            <ZoomOut className="w-3 h-3 text-slate-500" />
             <input
               type="range"
-              min={0.25}
-              max={4.5}
-              step={0.05}
-              value={zoom}
+              min={0.02}
+              max={6}
+              step={0.01}
+              value={clampedZoom}
               onChange={(e) => onZoomChange(Number(e.target.value))}
-              className="w-16 studio-slider"
+              className="w-20 md:w-24 studio-slider"
               aria-label="بزرگ‌نمایی"
+              data-testid="timeline-zoom-slider"
+              title="تغییر اندازه نوار تایم‌لاین (همچنین Ctrl + چرخ ماوس)"
             />
-            <ZoomIn className="w-3 h-3 text-slate-500" />
-            <span className="font-mono-num text-[10px] text-slate-400 w-7 text-left">
-              {zoom.toFixed(1)}x
+            <button
+              type="button"
+              data-testid="timeline-zoom-in-btn"
+              onClick={() => stepZoom("in")}
+              className="p-0.5 text-amber-100/80 hover:text-white hover:bg-white/[0.1] rounded cursor-pointer"
+              aria-label="بزرگ‌نمایی تایم‌لاین"
+              title="بزرگ‌نمایی (Zoom In)"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <span className="font-mono-num text-[10px] text-amber-200/90 w-9 text-left">
+              {clampedZoom < 0.1 ? clampedZoom.toFixed(2) : clampedZoom.toFixed(1)}x
             </span>
           </div>
         </div>
       </div>
 
-      {/* Inline Track & Timeline Panel Height Control Panel (Mobile + Desktop!) */}
-      {showHeightPanel && (
-        <div
-          data-testid="timeline-height-panel"
-          className="shrink-0 px-2.5 py-2 bg-[#1D1511] border-b border-amber-400/25 flex flex-wrap items-center gap-x-3 gap-y-2 text-[11px]"
+      {/* Mobile dedicated unclipped timeline zoom strip (easy one-thumb zoom for long videos) */}
+      <div className="sm:hidden flex items-center gap-2 px-2 py-1 bg-[#140F0D] border-b border-amber-200/[0.08] shrink-0">
+        <button
+          type="button"
+          data-testid="timeline-fit-mobile-btn"
+          onClick={handleTimelineFitLocal}
+          className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-bold text-amber-200 bg-amber-500/12 border border-amber-400/30 rounded-md cursor-pointer shrink-0"
+          aria-label="نمایش کل ویدیو"
+          title="نمایش کل ویدیو"
         >
-          <div className="flex items-center gap-1 shrink-0">
-            <span className="text-amber-200/90 font-semibold ml-1">ارتفاع لایه‌ها:</span>
-            {(
-              [
-                { id: "compact", label: "فشرده", val: 32 },
-                { id: "normal", label: "متعادل", val: 40 },
-                { id: "tall", label: "بزرگ", val: 56 },
-              ] as const
-            ).map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => applyTrackHeightPreset(p.id)}
-                className={`px-2 py-0.5 rounded-md text-[10px] font-semibold cursor-pointer transition-colors ${
-                  Math.abs(currentSubTrackDefault - p.val) <= 2
-                    ? "bg-amber-500 text-[#120D0B]"
-                    : "bg-white/[0.07] text-stone-200 hover:bg-white/[0.14]"
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
+          <Maximize2 className="w-3 h-3" />
+          <span>کل</span>
+        </button>
+        <button
+          type="button"
+          data-testid="timeline-zoom-out-mobile-btn"
+          onClick={() => stepZoom("out")}
+          className="p-1 text-amber-100 bg-white/[0.05] hover:bg-white/[0.1] rounded-md cursor-pointer shrink-0"
+          aria-label="کوچک‌نمایی تایم‌لاین"
+        >
+          <ZoomOut className="w-3.5 h-3.5" />
+        </button>
+        <input
+          type="range"
+          min={0.02}
+          max={6}
+          step={0.01}
+          value={clampedZoom}
+          onChange={(e) => onZoomChange(Number(e.target.value))}
+          className="flex-1 min-w-0 studio-slider"
+          aria-label="بزرگ‌نمایی تایم‌لاین موبایل"
+          data-testid="timeline-zoom-mobile-slider"
+        />
+        <button
+          type="button"
+          data-testid="timeline-zoom-in-mobile-btn"
+          onClick={() => stepZoom("in")}
+          className="p-1 text-amber-100 bg-white/[0.05] hover:bg-white/[0.1] rounded-md cursor-pointer shrink-0"
+          aria-label="بزرگ‌نمایی تایم‌لاین"
+        >
+          <ZoomIn className="w-3.5 h-3.5" />
+        </button>
+        <span className="font-mono-num text-[10px] font-bold text-amber-200 min-w-[34px] text-left shrink-0">
+          {clampedZoom < 0.1 ? clampedZoom.toFixed(2) : clampedZoom.toFixed(1)}x
+        </span>
+      </div>
 
-          <div className="flex items-center gap-2 min-w-[140px] flex-1 max-w-[210px]">
-            <input
-              type="range"
-              min={30}
-              max={76}
-              step={2}
-              value={currentSubTrackDefault}
-              onChange={(e) => applyUniformSubHeight(Number(e.target.value))}
-              aria-label="اسلایدر ارتفاع لایه‌ها"
-              data-testid="track-height-slider"
-              className="flex-1 studio-slider"
-            />
-            <span className="font-mono-num text-[10px] text-amber-200 w-8 text-left">
-              {currentSubTrackDefault}px
-            </span>
-          </div>
+      {/* Inline Track & Timeline Panel Height Control Panel (Mobile + Desktop!) */}
+      <div
+        data-testid="timeline-height-panel"
+        data-state={showHeightPanel ? "open" : "closed"}
+        aria-hidden={!showHeightPanel}
+        inert={!showHeightPanel}
+        className="studio-collapse-y shrink-0"
+      >
+        <div className="studio-collapse-y-inner">
+          <div className="px-2.5 py-2 bg-[#1D1511] border-b border-amber-400/25 flex flex-wrap items-center gap-x-3 gap-y-2 text-[11px]">
+            <div className="flex items-center gap-1 shrink-0">
+              <span className="text-amber-200/90 font-semibold ml-1">ارتفاع لایه‌ها:</span>
+              {(
+                [
+                  { id: "compact", label: "فشرده", val: 32 },
+                  { id: "normal", label: "متعادل", val: 40 },
+                  { id: "tall", label: "بزرگ", val: 56 },
+                ] as const
+              ).map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => applyTrackHeightPreset(p.id)}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-semibold cursor-pointer studio-tool-btn ${
+                    Math.abs(currentSubTrackDefault - p.val) <= 2
+                      ? "bg-amber-500 text-[#120D0B]"
+                      : "bg-white/[0.07] text-stone-200 hover:bg-white/[0.14]"
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
 
-          {typeof timelinePanelHeight === "number" && onChangeTimelinePanelHeight && (
-            <div className="flex items-center gap-2 min-w-[175px] flex-1 max-w-[260px]">
-              <span className="text-stone-300 font-medium whitespace-nowrap">ارتفاع پنل:</span>
+            <div className="flex items-center gap-2 min-w-[140px] flex-1 max-w-[210px]">
               <input
                 type="range"
-                min={timelinePanelMin}
-                max={timelinePanelMax}
-                step={6}
-                value={Math.max(timelinePanelMin, Math.min(timelinePanelMax, timelinePanelHeight))}
-                onChange={(e) => onChangeTimelinePanelHeight(Number(e.target.value))}
-                aria-label="اسلایدر ارتفاع کل پنل تایم‌لاین"
-                data-testid="timeline-panel-height-slider"
+                min={30}
+                max={76}
+                step={2}
+                value={currentSubTrackDefault}
+                onChange={(e) => applyUniformSubHeight(Number(e.target.value))}
+                aria-label="اسلایدر ارتفاع لایه‌ها"
+                data-testid="track-height-slider"
                 className="flex-1 studio-slider"
               />
-              <span className="font-mono-num text-[10px] text-amber-200 w-9 text-left">
-                {Math.round(timelinePanelHeight)}
+              <span className="font-mono-num text-[10px] text-amber-200 w-8 text-left">
+                {currentSubTrackDefault}px
               </span>
             </div>
-          )}
 
-          <button
-            type="button"
-            onClick={resetAllTrackHeights}
-            className="px-2 py-0.5 rounded-md text-[10px] font-medium text-stone-300 hover:text-white bg-white/[0.06] hover:bg-white/[0.12] cursor-pointer mr-auto"
-          >
-            بازنشانی
-          </button>
+            {typeof timelinePanelHeight === "number" && onChangeTimelinePanelHeight && (
+              <div className="flex items-center gap-2 min-w-[175px] flex-1 max-w-[260px]">
+                <span className="text-stone-300 font-medium whitespace-nowrap">ارتفاع پنل:</span>
+                <input
+                  type="range"
+                  min={timelinePanelMin}
+                  max={timelinePanelMax}
+                  step={6}
+                  value={Math.max(timelinePanelMin, Math.min(timelinePanelMax, timelinePanelHeight))}
+                  onChange={(e) => onChangeTimelinePanelHeight(Number(e.target.value))}
+                  aria-label="اسلایدر ارتفاع کل پنل تایم‌لاین"
+                  data-testid="timeline-panel-height-slider"
+                  className="flex-1 studio-slider"
+                />
+                <span className="font-mono-num text-[10px] text-amber-200 w-9 text-left">
+                  {Math.round(timelinePanelHeight)}
+                </span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={resetAllTrackHeights}
+              className="px-2 py-0.5 rounded-md text-[10px] font-medium text-stone-300 hover:text-white bg-white/[0.06] hover:bg-white/[0.12] cursor-pointer mr-auto studio-tool-btn"
+            >
+              بازنشانی
+            </button>
+          </div>
         </div>
-      )}
+      </div>
 
       {/* Inline Manual Noise Cancelling Panel (live DSP + MP4 export) */}
-      {showNoisePanel && onNoiseReductionChange && (
+      {onNoiseReductionChange && (
         <div
           data-testid="timeline-noise-panel"
-          className="shrink-0 px-2.5 py-1.5 bg-[#1B1410] border-b border-amber-400/25 flex flex-wrap items-center gap-2 text-[11px]"
+          data-state={showNoisePanel ? "open" : "closed"}
+          aria-hidden={!showNoisePanel}
+          inert={!showNoisePanel}
+          className="studio-collapse-y shrink-0"
         >
-          <div className="flex items-center gap-1.5 text-amber-200 font-semibold whitespace-nowrap">
-            <Mic className="w-3.5 h-3.5 text-amber-400" />
-            <span>حذف نویز دستی:</span>
-            <span className="font-mono-num text-white w-9 text-left">
-              {Math.round(noiseReduction * 100)}%
-            </span>
+          <div className="studio-collapse-y-inner">
+            <div className="px-2.5 py-1.5 bg-[#1B1410] border-b border-amber-400/25 flex flex-wrap items-center gap-2 text-[11px]">
+              <div className="flex items-center gap-1.5 text-amber-200 font-semibold whitespace-nowrap">
+                <Mic className="w-3.5 h-3.5 text-amber-400" />
+                <span>حذف نویز دستی:</span>
+                <span className="font-mono-num text-white w-9 text-left">
+                  {Math.round(noiseReduction * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={noiseReduction}
+                onChange={(e) => onNoiseReductionChange(Number(e.target.value))}
+                className="flex-1 min-w-[120px] max-w-[260px] studio-slider"
+                aria-label="میزان حذف نویز دستی"
+                data-testid="manual-noise-slider"
+              />
+              <div className="flex items-center gap-1">
+                {[
+                  { label: "خاموش", val: 0 },
+                  { label: "ملایم", val: 0.35 },
+                  { label: "متوسط", val: 0.65 },
+                  { label: "قوی", val: 1 },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => onNoiseReductionChange(preset.val)}
+                    className={`px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer studio-tool-btn ${
+                      Math.abs(noiseReduction - preset.val) < 0.04
+                        ? "bg-amber-500 text-[#120D0B] font-bold"
+                        : "bg-white/[0.07] text-stone-200 hover:bg-white/[0.14]"
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+              <span className="hidden md:inline text-[10px] text-stone-400 mr-auto">
+                فیلتر زنده DSP (اعمال روی پخش و خروجی MP4)
+              </span>
+            </div>
           </div>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.01}
-            value={noiseReduction}
-            onChange={(e) => onNoiseReductionChange(Number(e.target.value))}
-            className="flex-1 min-w-[120px] max-w-[260px] studio-slider"
-            aria-label="میزان حذف نویز دستی"
-            data-testid="manual-noise-slider"
-          />
-          <div className="flex items-center gap-1">
-            {[
-              { label: "خاموش", val: 0 },
-              { label: "ملایم", val: 0.35 },
-              { label: "متوسط", val: 0.65 },
-              { label: "قوی", val: 1 },
-            ].map((preset) => (
-              <button
-                key={preset.label}
-                type="button"
-                onClick={() => onNoiseReductionChange(preset.val)}
-                className={`px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer transition-colors ${
-                  Math.abs(noiseReduction - preset.val) < 0.04
-                    ? "bg-amber-500 text-[#120D0B] font-bold"
-                    : "bg-white/[0.07] text-stone-200 hover:bg-white/[0.14]"
-                }`}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
-          <span className="hidden md:inline text-[10px] text-stone-400 mr-auto">
-            فیلتر زنده DSP (اعمال روی پخش و خروجی MP4)
-          </span>
         </div>
       )}
 
@@ -2359,7 +2468,11 @@ export function CapCutTimeline({
         ref={scrollAreaRef}
         dir="ltr"
         data-testid="timeline-scroll-area"
-        className="flex-1 min-h-0 overflow-auto overscroll-contain relative bg-[#110D0B] timeline-scroll"
+        onWheel={handleTimelineWheel}
+        onTouchStart={handleTimelineTouchStart}
+        onTouchMove={handleTimelineTouchMove}
+        onTouchEnd={handleTimelineTouchEnd}
+        className="flex-1 min-h-0 overflow-auto overscroll-contain relative bg-[#110D0B] timeline-scroll scroll-smooth"
       >
         <div
           ref={trackContainerRef}
@@ -2367,36 +2480,41 @@ export function CapCutTimeline({
           className="relative flex flex-col min-h-full"
         >
           {/* ROW 0: Sticky Time Ruler + Sticky Corner Header */}
-          <div className="sticky top-0 z-40 flex shrink-0 bg-[#17110E] border-b border-amber-200/[0.12] shadow-[0_2px_8px_rgba(0,0,0,0.35)]">
+          <div className="sticky top-0 z-40 flex shrink-0 bg-[#17110E] border-b border-amber-200/[0.14] shadow-[0_2px_10px_rgba(0,0,0,0.4)]">
             <div
               data-testid="timeline-ruler"
               onPointerDown={handleRulerPointerDown}
               onPointerMove={handleRulerPointerMove}
               onPointerUp={handleRulerPointerUp}
               style={{ width: `${totalWidth + 72}px` }}
-              className="h-6.5 shrink-0 relative cursor-ew-resize touch-none flex-1"
+              className="h-7 shrink-0 relative cursor-ew-resize touch-none flex-1"
             >
               <div style={{ width: `${totalWidth}px` }} className="relative h-full">
                 {minorTicks.map((t) => (
                   <div
                     key={`min-${t}`}
                     style={{ left: `${(t / safeDuration) * 100}%` }}
-                    className="absolute top-1/2 -translate-y-1/2 w-[3px] h-[3px] rounded-full bg-amber-100/25 pointer-events-none"
+                    className="absolute bottom-0 w-px h-1.5 bg-amber-100/20 pointer-events-none"
                   />
                 ))}
                 {majorTicks.map((t) => {
                   const left = (t / safeDuration) * 100;
                   const underPlayhead = Math.abs(left - playheadPct) < 5;
                   return (
-                    <span
+                    <div
                       key={`maj-${t}`}
                       style={{ left: `${left}%` }}
-                      className={`absolute top-1 text-[10px] font-mono-num text-stone-300/85 pointer-events-none transition-opacity ${
-                        underPlayhead ? "opacity-0" : "opacity-100"
-                      } ${left > 95 ? "-translate-x-full" : t === 0 ? "pl-1" : "-translate-x-1/2"}`}
+                      className="absolute top-0 bottom-0 pointer-events-none flex flex-col justify-between"
                     >
-                      {formatTimecode(t).replace(/\.0$/, "")}
-                    </span>
+                      <span
+                        className={`mt-0.5 text-[10px] font-mono-num text-amber-100/80 whitespace-nowrap transition-opacity ${
+                          underPlayhead ? "opacity-0" : "opacity-100"
+                        } ${left > 95 ? "-translate-x-full pr-1" : t === 0 ? "pl-1" : "-translate-x-1/2"}`}
+                      >
+                        {formatTimecode(t).replace(/\.0$/, "")}
+                      </span>
+                      <span className="w-px h-2 bg-amber-200/45" />
+                    </div>
                   );
                 })}
               </div>

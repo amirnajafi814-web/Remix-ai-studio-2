@@ -312,6 +312,7 @@ const AVAILABLE_CHANNEL_MODES = [
   "boardgame",
   "eating",
   "jokes",
+  "comedy",
   "shopping",
   "dubbing",
   "vlog",
@@ -333,6 +334,8 @@ const CHANNEL_MODE_HINTS: Record<string, string> = {
     "سبک چالش «کی سریع‌تر می‌خوره؟» با شمارش معکوس، رقابت تایم‌لپس (رمپ montage یا flash_in)، لحظات گیر کردن و واکنش طنز (hero_slow) و اعلام پرانرژی برنده.",
   jokes:
     "سبک چالش «جوک‌های چرت و پرتی و نخندیدن» با تأکید روی تایمینگ کمدی، سکوت معذب‌کننده (فیلتر noir + رمپ bullet_time)، افکت badumtss/rewind و انفجار خنده دونفره.",
+  comedy:
+    "سبک «کمدی و میم» با جامپ‌کات‌های بسیار سریع، پانچ‌لاین‌های تیز، زوم شوک روی چهره (pip_zoom / facecam_full)، فریز/اسلوموشن سیاه‌سفید (noir + bullet_time) روی سوتی‌ها، میم‌های هوشمندانه (shocked_cat, wait_what, mind_blown, wasted)، زیرنویس درشت فارسی و افکت‌های صوتی طنز (badumtss, mp3_wasted, mp3_wow, mp3_sad_violin, whoosh, boom).",
   shopping:
     "سبک چالش «بهترین خرید با کمترین هزینه» با بودجه‌بندی، گشت‌وگذار سریع (رمپ flash_in یا montage)، مقایسه قیمت و فاکتورها با lower_third و معرفی برنده اقتصادی.",
   dubbing:
@@ -942,6 +945,7 @@ async function createServer() {
       endpoints: [
         "/api/ai-edit",
         "/api/ai-director",
+        "/api/ai-specialist",
         "/api/ai-subtitles",
         "/api/suggest-images",
         "/api/generate-image",
@@ -956,6 +960,7 @@ async function createServer() {
         "/api/analysis/compare",
         "/api/dissect/youtube",
         "/api/dissect/upload-raw",
+        "/api/tadvinbin/analyze-people",
       ],
       checkedAt: Date.now(),
     });
@@ -987,6 +992,7 @@ async function createServer() {
         targetMinutes,
         keepPriorities,
         channelMode,
+        castContext,
       } = req.body as {
         prompt?: string;
         duration?: number;
@@ -997,7 +1003,10 @@ async function createServer() {
         targetMinutes?: number;
         keepPriorities?: string;
         channelMode?: string;
+        castContext?: string;
       };
+      const safeCastContext =
+        typeof castContext === "string" ? castContext.trim().slice(0, 3500) : "";
 
       const activeChannelMode = AVAILABLE_CHANNEL_MODES.includes(String(channelMode))
         ? String(channelMode)
@@ -1057,8 +1066,13 @@ async function createServer() {
       const systemInstruction = `تو یک تدوینگر و موشن‌دیزاینر ارشد یوتیوب، اینستاگرام ریلز و شورتز برای تولیدکنندگان محتوای فارسی هستی.
 حالت فعال کانال: ${channelHint}
 ${isShortTarget ? "توجه ویژه: این یک ویدیوی کوتاه/رندوم زیر ۵ دقیقه است! ریتم را بسیار تند و جذاب نگه دار، قلاب ۳ ثانیه اول بساز، سکوت‌ها را ببُر و از موشن‌گرافیک، تیتر کوتاه و ترنزیشن‌های مدرن بدون شلوغ‌کاری اضافه استفاده کن." : ""}
-وظیفه تو این است که بر اساس دستور، حس و زمان‌های فارسی کاربر، یک نقشه تدوین دقیق، پرانرژی، غیرمخرب و بدون محدودیت مصنوعی در جزئیات (Edit Decision List) بسازی.
+وظیفه تو این است که بر اساس دستور، حس و زمان‌های فارسی کاربر، یک نقشه تدوین **واقعی، عمیق، پرکار، پرانرژی و غیرمخرب** (Edit Decision List) بسازی — نه یک خروجی تنبل و سطحی!
 قوانین حیاتی:
+0. **قانون برش‌های واقعی (بسیار مهم!)**:
+   - **هرگز** ویدیو را به صورت ۱ تا ۳ بلوک تنبل و طولانی رها نکن! ویدیو را به صحنه‌ها و بیت‌های کوتاه و پویا بشکن (برای ویدیوی کوتاه حداقل ۶ تا ۱۶ سگمنت و برای ویدیوی بلند ۱۰ تا ۳۲ سگمنت دقیق!).
+   - در هر سگمنت تغییر واقعی ایجاد کن: تنوع در camMode، speedRampPreset، zoomLevel (۱.۰ تا ۱.۳۵)، filter، effect و transition.
+   - هر بازه‌ای که سکوت، مقدمه طولانی، تپق، رفت‌وآمد خسته‌کننده یا تکراری است را صریحاً keep: false بگذار (غیرمخرب و قابل بازگردانی!). اگر کاربر خواست ویدیو کوتاه یا وایرال یا تند شود، حتماً بخش‌های کم‌انرژی را keep: false کن تا اثر کات روی تایم‌لاین کاملاً محسوس باشد.
+   - برای هر سگمنت مهم حتماً در textOverlays تیتر قلاب شروع (ثانیه ۰)، کپشن‌ها و پانچ‌لاین‌های فارسی خوانا، در sfxEvents افکت صوتی دقیق روی برش‌ها و اوج‌ها (حداقل ۳ تا ۱۲ افکت)، و در سبک‌های فان/کمدی/میم/وایرال در memeEvents میم‌های بجا و بامزه قرار بده (مگر کاربر صریحاً حالت جدی/ترسناک یا بدون میم خواسته باشد).
 1. هدف مدت زمان و حفظ داستان ویدیو:
    - خروجی نهایی حدود ${targetLabel} (${Math.round(targetSec)} ثانیه) باشد، اما هیچ اتفاق مهم، اوج هیجان، شوخی، باخت یا واکنش خنده‌دار صرفاً برای رسیدن به عدد دقیق حذف نشود!
    - قسمت‌های تکراری، سکوت‌های طولانی و لحظات خسته‌کننده را keep: false بگذار تا در لیست «حذف‌شده‌ها» قابل بازگردانی باشد.
@@ -1112,6 +1126,9 @@ ${isShortTarget ? "توجه ویژه: این یک ویدیوی کوتاه/رند
           : "",
         keepPriorities ? `اولویت‌های نگه‌داشتن کاربر: ${keepPriorities}` : "",
         styleHint ? `سبک پیشنهادی: ${styleHint}` : "",
+        safeCastContext
+          ? `شناخت افراد حاضر و خصوصیات رفتاری/اخلاقی آن‌ها (تمام کات‌ها، زوم‌ها، زیرنویس‌ها، میم‌ها و افکت‌های صوتی را کاملاً متناسب با شخصیت همین افراد بچین):\n${safeCastContext}`
+          : "",
         `وضعیت فعلی سگمنت‌های تایم‌لاین:\n${currentSegmentsText}`,
         `دستور کاربر:\n${userPrompt}`,
       ]
@@ -1124,7 +1141,7 @@ ${isShortTarget ? "توجه ویژه: این یک ویدیوی کوتاه/رند
       > = [];
 
       if (Array.isArray(keyframes) && keyframes.length > 0) {
-        const limited = keyframes.slice(0, 12);
+        const limited = keyframes.slice(0, 16);
         for (const kf of limited) {
           const safeImg = validateSafeDataUrl(kf?.dataUrl);
           if (safeImg) {
@@ -1148,7 +1165,7 @@ ${isShortTarget ? "توجه ویژه: این یک ویدیوی کوتاه/رند
         candidates: STUDIO_REASONING_CANDIDATES,
         system_instruction: systemInstruction,
         input: contentBlocks,
-        timeoutMs: 95_000,
+        timeoutMs: 115_000,
         response_format: {
           type: "text",
           mime_type: "application/json",
@@ -1333,6 +1350,7 @@ ${isShortTarget ? "توجه ویژه: این یک ویدیوی کوتاه/رند
         aiHistory,
         existingSummary,
         activeAevfx,
+        castContext,
       } = req.body as {
         prompt?: string;
         duration?: number;
@@ -1343,7 +1361,10 @@ ${isShortTarget ? "توجه ویژه: این یک ویدیوی کوتاه/رند
         aiHistory?: Array<{ prompt?: string; summary?: string }>;
         existingSummary?: string;
         activeAevfx?: Array<{ kind?: string; label?: string; start?: number; end?: number }>;
+        castContext?: string;
       };
+      const safeCastContext =
+        typeof castContext === "string" ? castContext.trim().slice(0, 3500) : "";
 
       const userPrompt = (prompt || "").trim().slice(0, 8000);
       if (!userPrompt) {
@@ -1420,6 +1441,9 @@ ${isShortTarget ? "توجه ویژه: این یک ویدیوی کوتاه/رند
         `عنوان پروژه: ${videoTitle || "ویدیوی کاربر"}`,
         `مدت کل: ${videoDuration.toFixed(1)} ثانیه`,
         existingSummary ? `خلاصه وضعیت فعلی: ${existingSummary}` : "",
+        safeCastContext
+          ? `شناخت افراد حاضر و خصوصیات رفتاری/اخلاقی آن‌ها (نسخه‌ها و لحن‌ها را برای همین افراد شخصی‌سازی کن):\n${safeCastContext}`
+          : "",
         `تاریخچه تعاملات قبلی:\n${historyText}`,
         `سگمنت‌های فعلی:\n${currentSegmentsText}`,
         `جلوه‌های AE فعلی:\n${currentVfxText}`,

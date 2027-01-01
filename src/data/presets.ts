@@ -1552,6 +1552,16 @@ export function createInitialStateForMode(
       rampIdx: 1,
       rampPreset: "bullet_time",
     },
+    comedy: {
+      labels: ["شروع طنز و قلاب", "سوتی غیرمنتظره!", "پانچ‌لاین و میم", "انفجار خنده و پایان"],
+      cats: ["intro", "fail", "climax", "laugh"],
+      titleText: "کمدی و میم!",
+      memeId: "shocked_cat",
+      memeCaption: "پشمام! 😂",
+      sfxLast: "badumtss",
+      rampIdx: 1,
+      rampPreset: "bullet_time",
+    },
     shopping: {
       labels: ["اعلام بودجه و قوانین", "گشت‌وگذار سریع در مغازه", "مقایسه فاکتورها", "بهترین خرید با کمترین پول"],
       cats: ["buy", "climax", "fail", "climax"],

@@ -358,6 +358,7 @@ export type ChannelModeId =
   | "boardgame"
   | "eating"
   | "jokes"
+  | "comedy"
   | "shopping"
   | "dubbing"
   | "vlog"

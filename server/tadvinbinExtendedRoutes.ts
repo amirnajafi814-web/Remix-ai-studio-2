@@ -11,6 +11,12 @@ import {
 } from "../src/utils/referenceLinks.ts";
 import { extractYouTubeVideoId, canonicalYouTubeUrl } from "../src/shared/youtube.ts";
 import { safeParseJsonObject } from "./analysisExtensions.ts";
+import { sanitizeCastProfileGroup } from "../src/utils/castProfiles.ts";
+import {
+  getSpecialistAgentMeta,
+  sanitizeSpecialistResult,
+  type SpecialistAgentId,
+} from "../src/utils/aiSpecialists.ts";
 
 interface ModelCandidate {
   model: string;
@@ -18,13 +24,13 @@ interface ModelCandidate {
 }
 
 const FAST_CANDIDATES: ModelCandidate[] = [
-  { model: "gemini-helium", thinkingLevel: "low" },
+  { model: "gemini-helium", thinkingLevel: "medium" },
   { model: "gemini-3.5-flash-lite", thinkingLevel: "low" },
 ];
 
 const REASONING_CANDIDATES: ModelCandidate[] = [
-  { model: "gemini-helium", thinkingLevel: "low" },
-  { model: "gemini-3.5-flash-lite", thinkingLevel: "low" },
+  { model: "gemini-helium", thinkingLevel: "high" },
+  { model: "gemini-3.5-flash-lite", thinkingLevel: "medium" },
 ];
 
 async function runTextInteractionWithFallback(
@@ -328,27 +334,73 @@ export function registerTadvinBinExtendedRoutes(
     }
   });
 
-  // 2) Full Start-to-Finish Persian Production Blueprint (Topic-only OR with similar reference video link)
+  // 2) Full Start-to-Finish Persian Production Blueprint (No-idea viral brainstorm, Topic-only, OR with similar reference link)
   app.post("/api/tadvinbin/production-blueprint", async (req, res) => {
     if (!deps.checkRateLimit(req, res, 15)) return;
     if (!deps.hasValidGeminiKey()) return deps.respondMissingKey(res);
 
     const requestedMode =
-      req.body?.mode === "with_reference_link" || req.body?.mode === "topic_only"
-        ? (req.body.mode as "topic_only" | "with_reference_link")
+      req.body?.mode === "no_idea" ||
+      req.body?.mode === "with_reference_link" ||
+      req.body?.mode === "topic_only"
+        ? (req.body.mode as "no_idea" | "topic_only" | "with_reference_link")
         : undefined;
-    const goalTopic = typeof req.body?.goalTopic === "string" ? req.body.goalTopic.trim().slice(0, 1500) : "";
-    const styleContext = typeof req.body?.styleContext === "string" ? req.body.styleContext.trim().slice(0, 5000) : "";
-    const sourceTitle = typeof req.body?.sourceTitle === "string" ? req.body.sourceTitle.trim().slice(0, 200) : "";
+    const formatCategory: "youtube_long" | "short_video" =
+      req.body?.formatCategory === "youtube_long" ? "youtube_long" : "short_video";
+    const goalTopic =
+      typeof req.body?.goalTopic === "string" ? req.body.goalTopic.trim().slice(0, 1500) : "";
+    const styleContext =
+      typeof req.body?.styleContext === "string" ? req.body.styleContext.trim().slice(0, 5000) : "";
+    const sourceTitle =
+      typeof req.body?.sourceTitle === "string" ? req.body.sourceTitle.trim().slice(0, 200) : "";
     const rawRefUrl =
       typeof req.body?.referenceUrl === "string" && req.body.referenceUrl.trim()
         ? req.body.referenceUrl.trim().slice(0, 500)
         : typeof req.body?.sourceUrl === "string"
         ? req.body.sourceUrl.trim().slice(0, 500)
         : "";
-    const targetDuration = typeof req.body?.targetDuration === "string" ? req.body.targetDuration.trim().slice(0, 80) : "۶۰ ثانیه تا ۳ دقیقه";
-    const targetPlatform = typeof req.body?.targetPlatform === "string" ? req.body.targetPlatform.trim().slice(0, 80) : "یوتیوب / ریلز / شورتز";
-    const gearLevel = typeof req.body?.gearLevel === "string" ? req.body.gearLevel.trim().slice(0, 120) : "گوشی هوشمند + نور معمولی اتاق";
+    const durationMinutesRaw = Number(req.body?.durationMinutes);
+    const durationMinutes =
+      Number.isFinite(durationMinutesRaw) && durationMinutesRaw > 0
+        ? Math.max(0.25, Math.min(45, durationMinutesRaw))
+        : formatCategory === "youtube_long"
+        ? 12
+        : 1.5;
+    const targetDuration =
+      typeof req.body?.targetDuration === "string" && req.body.targetDuration.trim()
+        ? req.body.targetDuration.trim().slice(0, 80)
+        : formatCategory === "youtube_long"
+        ? `${Math.round(durationMinutes)} دقیقه (یوتیوب بلند)`
+        : durationMinutes < 1
+        ? `${Math.round(durationMinutes * 60)} ثانیه (ویدیوی کوتاه)`
+        : `${Number(durationMinutes.toFixed(1))} دقیقه (شورت / ریلز / موشن)`;
+    const targetPlatform =
+      typeof req.body?.targetPlatform === "string" && req.body.targetPlatform.trim()
+        ? req.body.targetPlatform.trim().slice(0, 100)
+        : formatCategory === "youtube_long"
+        ? "یوتیوب بلند (۱۶:۹)"
+        : "یوتیوب شورتز / اینستاگرام ریلز (۹:۱۶)";
+    const rawEquipmentItems = Array.isArray(req.body?.equipmentItems)
+      ? req.body.equipmentItems
+          .map((x: unknown) => String(x || "").trim().slice(0, 120))
+          .filter(Boolean)
+          .slice(0, 24)
+      : [];
+    const gearLevel =
+      typeof req.body?.gearLevel === "string" && req.body.gearLevel.trim()
+        ? req.body.gearLevel.trim().slice(0, 260)
+        : rawEquipmentItems.length > 0
+        ? rawEquipmentItems.join("، ")
+        : "گوشی هوشمند + نور معمولی اتاق";
+    const equipmentItems: string[] =
+      rawEquipmentItems.length > 0
+        ? rawEquipmentItems
+        : gearLevel
+            .split(/[،,+]/)
+            .map((s: string) => s.trim())
+            .filter(Boolean);
+    const castContext =
+      typeof req.body?.castContext === "string" ? req.body.castContext.trim().slice(0, 3500) : "";
 
     let normalizedRefUrl = "";
     if (rawRefUrl) {
@@ -364,17 +416,25 @@ export function registerTadvinBinExtendedRoutes(
 
     if (requestedMode === "with_reference_link" && !normalizedRefUrl && !styleContext) {
       res.status(400).json({
-        error: "در حالت «با لینک ویدیوی مشابه»، لطفاً لینک ویدیوی مشابه را وارد کنید یا حالت «فقط با موضوع» را انتخاب کنید.",
+        error:
+          "در حالت «با لینک ویدیوی مشابه»، لطفاً لینک ویدیوی مشابه را وارد کنید یا حالت «ایده ندارم» / «فقط با موضوع» را انتخاب کنید.",
       });
       return;
     }
 
-    if (!goalTopic && !styleContext && !normalizedRefUrl) {
-      res.status(400).json({ error: "لطفاً موضوع ویدیوی جدید، لینک ویدیوی مشابه یا یک مرجع تحلیل‌شده را وارد کنید." });
+    if (requestedMode !== "no_idea" && !goalTopic && !styleContext && !normalizedRefUrl) {
+      res.status(400).json({
+        error:
+          "لطفاً موضوع ویدیوی جدید یا لینک مشابه را وارد کنید، یا حالت «ایده ندارم (پیشنهاد وایرال)» را بزنید تا خودم ایده بسازم.",
+      });
       return;
     }
 
-    const mode = resolveBlueprintMode(Boolean(normalizedRefUrl), Boolean(styleContext));
+    const mode = resolveBlueprintMode(
+      Boolean(normalizedRefUrl),
+      Boolean(styleContext),
+      requestedMode
+    );
     const refPlatform = normalizedRefUrl ? detectReferencePlatform(normalizedRefUrl) : undefined;
     const refMeta = refPlatform ? PLATFORM_META[refPlatform] : undefined;
     const ytId = refPlatform === "youtube" ? extractYouTubeVideoId(normalizedRefUrl) : null;
@@ -433,11 +493,70 @@ export function registerTadvinBinExtendedRoutes(
         referenceBasis = "metadata_and_notes";
       }
 
-      const systemPrompt = `تو «تدوین‌بین» هستی — کارگردان خلاق، فیلمنامه‌نویس و مشاور ارشد پیش‌تولید و جذب مخاطب برای سازندگان محتوای ایرانی.
-وظیفه: چه کاربر **فقط موضوع ویدیوی جدیدش را بگوید** و چه **لینک یک ویدیوی مشابه** بفرستد، یک نقشه کامل، عملی و بخش‌به‌بخش (از قبل از زدن دکمه Record تا لحظه ادیت توسط هوش مصنوعی «تدوینگر» و انتشار) به زبان فارسی روان طراحی کن تا:
-1. شروع ویدیو و قلاب (Hook) مخاطب را در ۳ ثانیه اول قفل کند.
-2. ساختار بخش‌های مختلف (قلاب، معرفی، بدنه اصلی، نقطه اوج، جمع‌بندی و CTA، و نماهای مکمل B-roll) دقیق و آماده اجرا باشد.
-3. کاربر موقع فیلمبرداری دقیقاً طوری ضبط کند که **هوش مصنوعی تدوینگر** در این برنامه هنگام ادیت خودکار (کات سکوت، حذف نویز، زیرنویس فارسی، زوم، B-roll، پرده سبز و شورتز) هیچ مشکلی نداشته باشد.
+      // Step A: Live Google Search grounding for viral trends & proven angles (best-effort with clean fallback)
+      let webTrendBrief = "";
+      const webSources: Array<{ title: string; url: string }> = [];
+      try {
+        const searchTopic =
+          goalTopic || og.title || sourceTitle || (formatCategory === "youtube_long" ? "ویدیوهای وایرال یوتیوب فارسی" : "ریلز و شورتز وایرال فارسی");
+        const searchQueryPrompt = [
+          `برای تولید یک ویدیوی ${formatCategory === "youtube_long" ? "یوتیوب بلند" : "کوتاه (ریلز/شورتز/موشن‌گرافی)"} در پلتفرم «${targetPlatform}» با موضوع/حال‌وهوای «${searchTopic}»، جدیدترین ترندهای وایرال، فرمت‌های موفق، قلاب‌های پرکلیک (Hooks) و الگوهای افزایش نگهداشت مخاطب (Retention) را در وب و شبکه‌های اجتماعی بررسی کن.`,
+          castContext ? `ویژگی سازندگان: ${castContext.slice(0, 600)}` : "",
+          "خروجی را کوتاه، کاربردی و به فارسی در ۵ تا ۸ نکته دقیق بنویس.",
+        ]
+          .filter(Boolean)
+          .join("\n");
+
+        const searchInteraction = await ai.interactions.create({
+          model: REASONING_CANDIDATES[0].model,
+          input: searchQueryPrompt,
+          tools: [{ type: "google_search" }],
+          store: false,
+        });
+
+        if (typeof searchInteraction.output_text === "string") {
+          webTrendBrief = searchInteraction.output_text.trim().slice(0, 2600);
+        }
+
+        const seenUrls = new Set<string>();
+        for (const step of searchInteraction.steps ?? []) {
+          if (step.type === "model_output") {
+            for (const block of step.content ?? []) {
+              if (block.type === "text") {
+                for (const ann of block.annotations ?? []) {
+                  if (ann.type === "url_citation" && ann.url && !seenUrls.has(ann.url)) {
+                    seenUrls.add(ann.url);
+                    webSources.push({
+                      url: ann.url,
+                      title: ann.title || ann.url.replace(/^https?:\/\/(www\.)?/, "").slice(0, 50),
+                    });
+                  }
+                }
+              }
+            }
+          }
+        }
+      } catch (searchErr) {
+        console.warn("[production-blueprint] google_search trend brief skipped:", searchErr instanceof Error ? searchErr.message : String(searchErr));
+      }
+
+      const systemPrompt = `تو «تدوین‌بین» هستی — کارگردان خلاق، استراتژیست وایرال یوتیوب/ریلز/شورتز، فیلمنامه‌نویس و مشاور ارشد پیش‌تولید و ادیت برای سازندگان محتوای فارسی.
+هدف تو این است که چه کاربر **هیچ ایده‌ای نداشته باشد (no_idea)**، چه **فقط موضوع داشته باشد (topic_only)** و چه **لینک ویدیوی مشابه بفرستد (with_reference_link)**، از ترکیب **ترندهای وایرال فضای مجازی**، **شناخت افراد حاضر (castContext)** و **تجهیزات دقیق کاربر (equipmentItems)** یک نقشه تولید بی‌نقص و همه‌جانبه از صفر (ایده برای ضبط) تا صد (تحویل به هوش مصنوعی تدوینگر برای ادیت نهایی) طراحی کنی!
+
+قوانین طلایی:
+- هیچ‌کدام از بخش‌های استاندارد (قلاب‌ها، تجهیزات، صحنه‌ها، چک‌لیست ضبط، نکات آماده بودن برای AI تدوینگر، نکات نگهداشت مخاطب، اشتباهات رایج، editingPlan، ارتقاهای خلاقانه و editorAiPrompt) را کوتاه یا حذف نکن؛ همه‌شان را قوی‌تر و کاربردی‌تر بنویس.
+- در کنار آن‌ها حتماً این بخش‌های قدرتمند جدید را هم کامل پر کن:
+  * "ideaConcepts": دقیقاً ۳ تا ۵ ایده وایرال متفاوت (با زاویه خاص، قلاب پیشنهادی، دلیل وایرال بودن، امتیاز وایرال از ۶۵ تا ۹۹ و مدت پیشنهادی). به‌خصوص در حالت no_idea این ایده‌ها باید فوق‌العاده خلاقانه و آماده اجرا باشند!
+  * "viralTrendsInsight": تحلیل الگوهای وایرال واقعی و نکات بومی‌سازی برای مخاطب فارسی.
+  * "titleAndThumbnailIdeas": ۳ پیشنهاد تیتر جذاب + متن کوتاه روی کاور/تامبنیل + ایده تصویر کاور.
+  * "seoAndHashtags": جمله قلاب توضیحات، کلمات کلیدی، هشتگ‌های فارسی/انگلیسی و فصل‌بندی (chapters) متناسب با مدت زمان ویدیو.
+  * "brollAndShotList": لیست نماهای مکمل B-roll و ری‌اکشن‌هایی که جداگانه ضبط شود تا تدوینگر ویدیو را ریتمیک کند.
+  * "autoCutMarkers": ۵ تا ۱۰ نشانگر دقیق تایم‌کد برای هوش مصنوعی تدوینگر (مثل جامپ‌کات، زوم شوک، رمپ سرعت، میم یا افکت صوتی روی هر بازه).
+  * "castPersonalizationNotes": اگر پروفایل افراد حاضر داده شده، نکات دقیق شخصی‌سازی برای هر فرد و تعاملشان!
+- اگر لیست تجهیزات (equipmentItems) داده شده، **تک‌تک آیتم‌ها** را در equipmentAndSetup و نکات ضبط و کادربندی به صورت عملی لحاظ کن.
+- برای ویدیوهای **یوتیوب بلند (۵ تا ۴۰ دقیقه)** ساختار چندفصلی با اوج‌های میانی (retention resets هر ۹۰ تا ۱۲۰ ثانیه) طراحی کن؛ برای **ویدیوی کوتاه/ریلز/موشن (۰ تا ۵ دقیقه)** ریتم فوق‌العاده تیز، قلاب ۲ ثانیه‌ای و لوپ‌پایان یا CTA سریع بساز.
+- حتماً ${formatCategory === "youtube_long" ? "۷ تا ۱۰ صحنه" : "۵ تا ۷ صحنه"} شامل hook و intro و چند body و climax و cta و broll بساز.
+- صادق باش: اگر لینک ویدیو محدود به اطلاعات متنی بود ادعای دیدن فریم‌های خصوصی نکن.
 
 فقط JSON معتبر با این ساختار برگردان:
 {
@@ -446,8 +565,33 @@ export function registerTadvinBinExtendedRoutes(
   "targetAudience": "مخاطب هدف دقیق",
   "estimatedDuration": "مدت پیشنهادی خروجی",
   "estimatedShootTime": "زمان تقریبی ضبط و اجرا",
-  "hookOptions": ["قلاب ۱ برای ۳ ثانیه اول", "قلاب ۲ متفاوت", "قلاب ۳ سوالی یا شوکه‌کننده"],
-  "equipmentAndSetup": ["تنظیم دوربین/گوشی و فریم‌ریت", "نورپردازی ساده", "صدابرداری تمیز", "کادربندی و لوکیشن"],
+  "hookOptions": ["قلاب ۱ برای ۳ ثانیه اول", "قلاب ۲ متفاوت", "قلاب ۳ سوالی یا شوکه‌کننده", "قلاب ۴ جنجالی یا کنجکاوکننده"],
+  "equipmentAndSetup": ["راهنمای عملی بر اساس هر یک از وسایل کاربر"],
+  "ideaConcepts": [
+    {
+      "title": "عنوان ایده وایرال",
+      "format": "شورتز / ریلز / یوتیوب بلند / موشن‌گرافی",
+      "angle": "زاویه متفاوت اجرا برای این سازندگان",
+      "hookPreview": "جمله شروع ۳ ثانیه اول",
+      "whyTrending": "چرا این فرمت الان در فضای مجازی وایرال می‌شود",
+      "viralScore": 91,
+      "suggestedDuration": "مثلاً ۱۲ دقیقه یا ۴۵ ثانیه"
+    }
+  ],
+  "viralTrendsInsight": {
+    "summary": "جمع‌بندی ترندها و الگوی برنده امروز برای این سبک",
+    "trendingFormats": ["فرمت وایرال ۱", "فرمت وایرال ۲", "فرمت وایرال ۳"],
+    "audienceTriggers": ["محرک روانی جذب/کامنت ۱", "محرک ۲"],
+    "adaptationTips": ["روش بومی‌سازی برای مخاطب فارسی ۱", "روش ۲"]
+  },
+  "castPersonalizationNotes": ["نکته شخصی‌سازی برای فرد ۱ یا ترکیب گروهی"],
+  "titleAndThumbnailIdeas": [
+    {
+      "title": "تیتر پیشنهادی پرکلیک",
+      "coverText": "متن ۲ تا ۴ کلمه‌ای روی کاور",
+      "visualConcept": "تصویر/حالت چهره و رنگ‌بندی تامبنیل"
+    }
+  ],
   "scenes": [
     {
       "index": 1,
@@ -462,25 +606,19 @@ export function registerTadvinBinExtendedRoutes(
       "aiEditTip": "یک نکته کوتاه تا این صحنه برای ادیت خودکار در هوش مصنوعی تدوینگر آماده باشد"
     }
   ],
-  "filmingChecklist": ["چک‌لیست عملی ۱", "چک‌لیست عملی ۲", "چک‌لیست عملی ۳", "چک‌لیست عملی ۴"],
-  "aiEditPrepTips": [
-    "مکث کوتاه ۱.۵ تا ۲ ثانیه‌ای بین جملات و تیک‌های اشتباه تا AI تدوینگر راحت کات بزند",
-    "ضبط ۵ ثانیه صدای ساکت محیط برای حذف نویز دقیق‌تر",
-    "نکته کادربندی و حاشیه امن بالا/پایین برای زیرنویس و تبدیل به شورتز ۹:۱۶",
-    "نکته تلفظ شفاف یا نور ثابت برای فیس‌کم و پرده سبز",
-    "نکته جداگرفتن نماهای B-roll و ری‌اکشن برای تنوع ریتم"
+  "brollAndShotList": ["نمای مکمل ۱", "نمای مکمل ۲", "نمای ری‌اکشن ۳"],
+  "autoCutMarkers": [
+    {
+      "timeRange": "00:00 - 00:04",
+      "action": "قلاب پرسرعت + زوم ناگهانی",
+      "effectOrSfx": "zoom_punch + whoosh",
+      "reason": "قفل کردن مخاطب در ۳ ثانیه اول"
+    }
   ],
-  "audienceRetentionTips": [
-    "راهکار جذب در ۳ ثانیه اول",
-    "راهکار تغییر الگو و جلوگیری از خروج مخاطب در میانه ویدیو",
-    "راهکار ساخت انتظار تا لحظه اوج",
-    "راهکار دعوت به تعامل و پایان قدرتمند"
-  ],
-  "avoidMistakes": [
-    "اشتباه رایج ۱ در ضبط یا قلاب که مخاطب را می‌پراند",
-    "اشتباه رایج ۲ که کار ادیت هوش مصنوعی را سخت می‌کند",
-    "اشتباه رایج ۳ در صدا، نور یا ریتم"
-  ],
+  "filmingChecklist": ["چک‌لیست عملی ۱", "چک‌لیست عملی ۲", "چک‌لیست عملی ۳", "چک‌لیست عملی ۴", "چک‌لیست عملی ۵"],
+  "aiEditPrepTips": ["نکته آماده بودن برای هوش مصنوعی تدوینگر ۱", "..."],
+  "audienceRetentionTips": ["راهکار نگهداشت مخاطب ۱", "..."],
+  "avoidMistakes": ["اشتباه رایج ۱", "اشتباه رایج ۲", "اشتباه رایج ۳"],
   "editingPlan": {
     "pacing": "سرعت کات و ریتم تدوین",
     "transitions": "ترنزیشن‌های پیشنهادی",
@@ -488,29 +626,43 @@ export function registerTadvinBinExtendedRoutes(
     "colorMood": "رنگ‌گذاری و نور",
     "subtitlesFont": "فونت، اندازه و انیمیشن زیرنویس"
   },
-  "creativeUpgrades": ["ایده خلاقانه اضافه ۱", "ایده خلاقانه اضافه ۲", "ایده خلاقانه اضافه ۳"],
-  "editorAiPrompt": "یک پرامپت کامل و آماده برای ارسال مستقیم به هوش مصنوعی تدوینگر تا بعد از ضبط و آپلود، کل تدوین را با همین ساختار و ریتم اجرا کند"
-}
-حتماً حداقل ۵ تا ۷ صحنه شامل hook و intro و حداقل دو body و climax و cta بساز.
-صادق باش: اگر لینک ویدیو محدود به اطلاعات متنی بود ادعای دیدن فریم‌های خصوصی نکن و فقط بر اساس موضوع و استاندارد حرفه‌ای آن پلتفرم راهنمایی دقیق بده.`;
+  "seoAndHashtags": {
+    "descriptionHook": "دو خط اول توضیحات ویدیو",
+    "keywords": ["کلیدواژه ۱", "کلیدواژه ۲"],
+    "hashtags": ["#هشتگ۱", "#هشتگ۲"],
+    "chapters": ["00:00 شروع و قلاب", "00:30 بخش اصلی"]
+  },
+  "creativeUpgrades": ["ایده خلاقانه اضافه ۱", "ایده خلاقانه اضافه ۲", "ایده خلاقانه اضافه ۳", "ایده خلاقانه اضافه ۴"],
+  "editorAiPrompt": "یک پرامپت بسیار دقیق، گام‌به‌گام و آماده برای ارسال مستقیم به هوش مصنوعی تدوینگر تا بعد از ضبط و آپلود، کل تدوین (برش‌ها، کات سکوت، زوم‌ها، رمپ سرعت، رنگ، تیتر فارسی، میم و افکت‌های صوتی) را بدون کم‌وکسری اجرا کند"
+}`;
 
-      const effectiveRefTitle = sourceTitle || og.title || (refMeta ? `ویدیوی مشابه (${refMeta.label})` : "");
+      const effectiveRefTitle =
+        sourceTitle || og.title || (refMeta ? `ویدیوی مشابه (${refMeta.label})` : "");
       const userText = [
-        mode === "with_reference_link"
+        mode === "no_idea"
+          ? "حالت: کاربر ایده مشخصی ندارد — از صفر ایده وایرال بساز و برای بهترین ایده، نقشه کامل از ضبط تا ادیت تحویل بده!"
+          : mode === "with_reference_link"
           ? "حالت: طراحی نقشه ضبط ویدیوی جدید با الهام از لینک یا مرجع مشابه"
-          : "حالت: طراحی نقشه ضبط ویدیوی جدید از صفر (فقط بر اساس موضوع)",
+          : "حالت: طراحی نقشه ضبط ویدیوی جدید بر اساس موضوع کاربر",
+        `فرمت ویدیو: ${formatCategory === "youtube_long" ? "یوتیوب بلند (۵ تا ۴۰ دقیقه)" : "ویدیوی کوتاه / ریلز / شورتز / موشن‌گرافی (۰ تا ۵ دقیقه)"}`,
+        `مدت هدف انتخابی کاربر: ${targetDuration}`,
+        `پلتفرم انتشار: ${targetPlatform}`,
         effectiveRefTitle ? `عنوان مرجع / ویدیوی مشابه: ${effectiveRefTitle}` : "",
         normalizedRefUrl ? `لینک ویدیوی مشابه: ${normalizedRefUrl}` : "",
         refMeta ? `پلتفرم مرجع: ${refMeta.label}` : "",
         og.siteName ? `کانال/سازنده مرجع: ${og.siteName}` : "",
         og.description ? `توضیحات عمومی مرجع: ${og.description}` : "",
         goalTopic
-          ? `موضوع و هدف کاربر برای ویدیوی جدید: ${goalTopic}`
-          : "موضوع: ساخت یک ویدیوی جدید، خلاقانه و ایرانیزه هم‌سبک با ویدیوی مشابه",
-        `مدت هدف: ${targetDuration}`,
-        `پلتفرم انتشار: ${targetPlatform}`,
-        `سطح تجهیزات: ${gearLevel}`,
+          ? `موضوع / جهت‌گیری کاربر: ${goalTopic}`
+          : "موضوع: باز است! بهترین و وایرال‌ترین ایده متناسب با خصوصیات افراد و تجهیزات را خودت انتخاب کن و کامل بساز.",
+        `فهرست تجهیزات و شرایط دقیق فیلمبرداری کاربر (تک‌تک آیتم‌ها را در راهنما لحاظ کن):\n${equipmentItems.map((eq: string, i: number) => `${i + 1}. ${eq}`).join("\n")}`,
+        castContext
+          ? `شناخت افراد حاضر و خصوصیات رفتاری/اخلاقی آن‌ها (تمام ایده‌ها، دیالوگ‌ها، قلاب، ضبط و ادیت را برای همین افراد شخصی‌سازی کن):\n${castContext}`
+          : "",
         styleContext ? `جزئیات سبک/تحلیل مرجع:\n${styleContext}` : "",
+        webTrendBrief
+          ? `یافته‌های زنده وب و ترندهای وایرال مرتبط (از جستجوی اینترنت):\n${webTrendBrief}`
+          : "",
       ]
         .filter(Boolean)
         .join("\n\n");
@@ -533,11 +685,10 @@ export function registerTadvinBinExtendedRoutes(
           true
         );
       } catch {
-        // Fallback to text-only if YouTube video URI fails on non-public/restricted clip
         if (refPlatform === "youtube" && ytId) {
           referenceBasis = og.fetched ? "metadata_and_notes" : "notes_only";
           referenceAccessNote =
-            "دسترسی مستقیم به فریم‌های این ویدیوی یوتیوب ممکن نشد؛ نقشه تولید بر اساس عنوان، لینک و موضوع شما ساخته شد.";
+            "دسترسی مستقیم به فریم‌های این ویدیوی یوتیوب ممکن نشد؛ نقشه تولید بر اساس عنوان، لینک و ترندهای روز ساخته شد.";
           rawJson = await runTextInteractionWithFallback(
             ai,
             systemPrompt,
@@ -552,32 +703,104 @@ export function registerTadvinBinExtendedRoutes(
 
       const p = safeParseJsonObject(rawJson) ?? {};
       const scenesRaw = Array.isArray(p.scenes) ? p.scenes : [];
-      const ep = (p.editingPlan && typeof p.editingPlan === "object"
-        ? p.editingPlan
-        : {}) as Record<string, unknown>;
-      const boundedScenes = scenesRaw.slice(0, 10);
+      const ep = (
+        p.editingPlan && typeof p.editingPlan === "object" ? p.editingPlan : {}
+      ) as Record<string, unknown>;
+      const vt = (
+        p.viralTrendsInsight && typeof p.viralTrendsInsight === "object"
+          ? p.viralTrendsInsight
+          : null
+      ) as Record<string, unknown> | null;
+      const seo = (
+        p.seoAndHashtags && typeof p.seoAndHashtags === "object"
+          ? p.seoAndHashtags
+          : null
+      ) as Record<string, unknown> | null;
+      const boundedScenes = scenesRaw.slice(0, 12);
 
       const blueprint: ProductionBlueprint = {
         id: `bp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         createdAt: new Date().toISOString(),
         mode,
+        formatCategory,
+        equipmentItems,
         referencePlatform: refPlatform,
         referenceBasis,
         referenceAccessNote: referenceAccessNote || undefined,
-        sourceTitle: effectiveRefTitle || goalTopic.slice(0, 60) || "راهنمای تولید جدید",
+        sourceTitle:
+          effectiveRefTitle ||
+          goalTopic.slice(0, 60) ||
+          (mode === "no_idea" ? "پیشنهاد وایرال از صفر" : "راهنمای تولید جدید"),
         sourceUrl: normalizedRefUrl || undefined,
-        goalTopic: goalTopic || `بازآفرینی حرفه‌ای به سبک «${effectiveRefTitle}»`,
-        title: String(p.title || `راهنمای تولید: ${goalTopic || effectiveRefTitle}`).slice(0, 160),
-        conceptSummary: String(p.conceptSummary || "").slice(0, 1000),
-        targetAudience: String(p.targetAudience || "").slice(0, 260),
-        estimatedDuration: String(p.estimatedDuration || targetDuration).slice(0, 80),
-        estimatedShootTime: String(p.estimatedShootTime || "۴۵ تا ۹۰ دقیقه").slice(0, 100),
+        goalTopic:
+          goalTopic ||
+          (mode === "no_idea"
+            ? String(p.title || "ایده وایرال پیشنهادی تدوین‌بین")
+            : `بازآفرینی حرفه‌ای به سبک «${effectiveRefTitle}»`),
+        title: String(p.title || `راهنمای تولید: ${goalTopic || effectiveRefTitle || "ایده وایرال"}`).slice(0, 180),
+        conceptSummary: String(p.conceptSummary || "").slice(0, 1400),
+        targetAudience: String(p.targetAudience || "").slice(0, 300),
+        estimatedDuration: String(p.estimatedDuration || targetDuration).slice(0, 90),
+        estimatedShootTime: String(p.estimatedShootTime || "۴۵ تا ۹۰ دقیقه").slice(0, 120),
         hookOptions: Array.isArray(p.hookOptions)
-          ? p.hookOptions.map((x) => String(x)).filter(Boolean).slice(0, 5)
+          ? p.hookOptions.map((x) => String(x)).filter(Boolean).slice(0, 6)
           : [],
         equipmentAndSetup: Array.isArray(p.equipmentAndSetup)
-          ? p.equipmentAndSetup.map((x) => String(x)).filter(Boolean).slice(0, 8)
+          ? p.equipmentAndSetup.map((x) => String(x)).filter(Boolean).slice(0, 12)
           : [],
+        ideaConcepts: Array.isArray(p.ideaConcepts)
+          ? p.ideaConcepts
+              .map((item) => {
+                const o = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+                const title = String(o.title || "").trim().slice(0, 140);
+                if (!title) return null;
+                return {
+                  title,
+                  format: String(o.format || (formatCategory === "youtube_long" ? "یوتیوب بلند" : "شورت / ریلز")).slice(0, 60),
+                  angle: String(o.angle || "").slice(0, 260),
+                  hookPreview: String(o.hookPreview || "").slice(0, 220),
+                  whyTrending: String(o.whyTrending || "").slice(0, 260),
+                  viralScore: Math.max(60, Math.min(99, Math.round(Number(o.viralScore) || 86))),
+                  suggestedDuration: String(o.suggestedDuration || targetDuration).slice(0, 60),
+                };
+              })
+              .filter((x): x is NonNullable<typeof x> => x !== null)
+              .slice(0, 5)
+          : undefined,
+        viralTrendsInsight:
+          vt || webSources.length > 0
+            ? {
+                summary: String(vt?.summary || webTrendBrief.slice(0, 380) || "الگوهای وایرال روز متناسب با فرمت و مخاطب شما بررسی شد.").slice(0, 600),
+                trendingFormats: Array.isArray(vt?.trendingFormats)
+                  ? vt.trendingFormats.map((x) => String(x)).filter(Boolean).slice(0, 6)
+                  : [],
+                audienceTriggers: Array.isArray(vt?.audienceTriggers)
+                  ? vt.audienceTriggers.map((x) => String(x)).filter(Boolean).slice(0, 6)
+                  : [],
+                adaptationTips: Array.isArray(vt?.adaptationTips)
+                  ? vt.adaptationTips.map((x) => String(x)).filter(Boolean).slice(0, 6)
+                  : [],
+                sources: webSources.slice(0, 6),
+              }
+            : undefined,
+        castPersonalizationNotes: Array.isArray(p.castPersonalizationNotes)
+          ? p.castPersonalizationNotes.map((x) => String(x)).filter(Boolean).slice(0, 8)
+          : undefined,
+        titleAndThumbnailIdeas: Array.isArray(p.titleAndThumbnailIdeas)
+          ? p.titleAndThumbnailIdeas
+              .map((item) => {
+                const o = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+                const t = String(o.title || "").trim().slice(0, 140);
+                if (!t) return null;
+                return {
+                  title: t,
+                  coverText: String(o.coverText || "").slice(0, 80),
+                  visualConcept: String(o.visualConcept || "").slice(0, 260),
+                };
+              })
+              .filter((x): x is NonNullable<typeof x> => x !== null)
+              .slice(0, 4)
+          : undefined,
         scenes: boundedScenes.map((s, idx) => {
           const obj = (s && typeof s === "object" ? s : {}) as Record<string, unknown>;
           const sceneTitle = String(obj.title || `بخش ${idx + 1}`).slice(0, 120);
@@ -591,37 +814,70 @@ export function registerTadvinBinExtendedRoutes(
               idx,
               boundedScenes.length
             ),
-            whatToFilm: String(obj.whatToFilm || "").slice(0, 600),
-            spokenLine: String(obj.spokenLine || "").slice(0, 500),
-            cameraNote: String(obj.cameraNote || "").slice(0, 260),
+            whatToFilm: String(obj.whatToFilm || "").slice(0, 650),
+            spokenLine: String(obj.spokenLine || "").slice(0, 550),
+            cameraNote: String(obj.cameraNote || "").slice(0, 280),
             onScreenText: String(obj.onScreenText || "").slice(0, 220),
             sfxNote: String(obj.sfxNote || "").slice(0, 220),
-            aiEditTip: obj.aiEditTip ? String(obj.aiEditTip).slice(0, 260) : undefined,
+            aiEditTip: obj.aiEditTip ? String(obj.aiEditTip).slice(0, 280) : undefined,
           };
         }),
+        brollAndShotList: Array.isArray(p.brollAndShotList)
+          ? p.brollAndShotList.map((x) => String(x)).filter(Boolean).slice(0, 10)
+          : undefined,
+        autoCutMarkers: Array.isArray(p.autoCutMarkers)
+          ? p.autoCutMarkers
+              .map((item) => {
+                const o = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+                const action = String(o.action || "").trim().slice(0, 160);
+                if (!action) return null;
+                return {
+                  timeRange: String(o.timeRange || "").slice(0, 40),
+                  action,
+                  effectOrSfx: String(o.effectOrSfx || "").slice(0, 120),
+                  reason: String(o.reason || "").slice(0, 200),
+                };
+              })
+              .filter((x): x is NonNullable<typeof x> => x !== null)
+              .slice(0, 12)
+          : undefined,
         filmingChecklist: Array.isArray(p.filmingChecklist)
-          ? p.filmingChecklist.map((x) => String(x)).filter(Boolean).slice(0, 10)
+          ? p.filmingChecklist.map((x) => String(x)).filter(Boolean).slice(0, 12)
           : [],
         aiEditPrepTips: Array.isArray(p.aiEditPrepTips)
-          ? p.aiEditPrepTips.map((x) => String(x)).filter(Boolean).slice(0, 8)
+          ? p.aiEditPrepTips.map((x) => String(x)).filter(Boolean).slice(0, 10)
           : [],
         audienceRetentionTips: Array.isArray(p.audienceRetentionTips)
-          ? p.audienceRetentionTips.map((x) => String(x)).filter(Boolean).slice(0, 8)
+          ? p.audienceRetentionTips.map((x) => String(x)).filter(Boolean).slice(0, 10)
           : [],
         avoidMistakes: Array.isArray(p.avoidMistakes)
-          ? p.avoidMistakes.map((x) => String(x)).filter(Boolean).slice(0, 6)
+          ? p.avoidMistakes.map((x) => String(x)).filter(Boolean).slice(0, 8)
           : [],
         editingPlan: {
-          pacing: String(ep.pacing || "ریتم منظم با کات‌های به‌موقع").slice(0, 320),
-          transitions: String(ep.transitions || "کات ساده و زوم کوتاه در نقاط اوج").slice(0, 320),
-          audioMusic: String(ep.audioMusic || "صدای واضح گوینده + موزیک آرام در پس‌زمینه").slice(0, 320),
-          colorMood: String(ep.colorMood || "گرم، طبیعی و شفاف").slice(0, 260),
-          subtitlesFont: String(ep.subtitlesFont || "فونت فارسی درشت و خوانا").slice(0, 260),
+          pacing: String(ep.pacing || "ریتم منظم با کات‌های به‌موقع").slice(0, 360),
+          transitions: String(ep.transitions || "کات ساده و زوم کوتاه در نقاط اوج").slice(0, 360),
+          audioMusic: String(ep.audioMusic || "صدای واضح گوینده + موزیک آرام در پس‌زمینه").slice(0, 360),
+          colorMood: String(ep.colorMood || "گرم، طبیعی و شفاف").slice(0, 280),
+          subtitlesFont: String(ep.subtitlesFont || "فونت فارسی درشت و خوانا").slice(0, 280),
         },
+        seoAndHashtags: seo
+          ? {
+              descriptionHook: String(seo.descriptionHook || "").slice(0, 320),
+              keywords: Array.isArray(seo.keywords)
+                ? seo.keywords.map((x) => String(x)).filter(Boolean).slice(0, 10)
+                : [],
+              hashtags: Array.isArray(seo.hashtags)
+                ? seo.hashtags.map((x) => String(x)).filter(Boolean).slice(0, 12)
+                : [],
+              chapters: Array.isArray(seo.chapters)
+                ? seo.chapters.map((x) => String(x)).filter(Boolean).slice(0, 12)
+                : [],
+            }
+          : undefined,
         creativeUpgrades: Array.isArray(p.creativeUpgrades)
-          ? p.creativeUpgrades.map((x) => String(x)).filter(Boolean).slice(0, 6)
+          ? p.creativeUpgrades.map((x) => String(x)).filter(Boolean).slice(0, 8)
           : [],
-        editorAiPrompt: String(p.editorAiPrompt || "").slice(0, 2200),
+        editorAiPrompt: String(p.editorAiPrompt || "").slice(0, 3200),
         qaHistory: [],
       };
 
@@ -638,11 +894,15 @@ export function registerTadvinBinExtendedRoutes(
     if (!deps.checkRateLimit(req, res, 25)) return;
     if (!deps.hasValidGeminiKey()) return deps.respondMissingKey(res);
 
-    const question = typeof req.body?.question === "string" ? req.body.question.trim().slice(0, 1800) : "";
-    const blueprint = req.body?.blueprint && typeof req.body.blueprint === "object"
-      ? (req.body.blueprint as Partial<ProductionBlueprint>)
-      : null;
+    const question =
+      typeof req.body?.question === "string" ? req.body.question.trim().slice(0, 1800) : "";
+    const blueprint =
+      req.body?.blueprint && typeof req.body.blueprint === "object"
+        ? (req.body.blueprint as Partial<ProductionBlueprint>)
+        : null;
     const history = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
+    const castContext =
+      typeof req.body?.castContext === "string" ? req.body.castContext.trim().slice(0, 3000) : "";
 
     if (!question) {
       res.status(400).json({ error: "لطفاً سوال خود را بنویسید." });
@@ -651,10 +911,10 @@ export function registerTadvinBinExtendedRoutes(
 
     try {
       const systemPrompt = `تو مشاور کارگردانی و تولید ویدیو در «تدوین‌بین» هستی.
-پاسخ را دقیق، مرحله‌به‌مرحله، صمیمی و به فارسی بنویس. مستقیم به سوال کاربر جواب بده و راه‌حل عملی متناسب با راهنمای تولید فعلی ارائه کن.`;
+پاسخ را دقیق، مرحله‌به‌مرحله، صمیمی و به فارسی بنویس. مستقیم به سوال کاربر جواب بده و راه‌حل عملی متناسب با راهنمای تولید فعلی، تجهیزات کاربر و شناخت افراد حاضر ارائه کن.`;
 
       const contextText = blueprint
-        ? `نقشه تولید فعلی:\nعنوان: ${blueprint.title || ""}\nموضوع: ${blueprint.goalTopic || ""}\nمدت: ${blueprint.estimatedDuration || ""}\nمفهوم: ${blueprint.conceptSummary || ""}\nصحنه‌ها: ${(blueprint.scenes || []).map((s) => `[${s.timeRange}] ${s.title}: ${s.whatToFilm}`).join(" | ")}`
+        ? `نقشه تولید فعلی:\nعنوان: ${blueprint.title || ""}\nموضوع: ${blueprint.goalTopic || ""}\nمدت: ${blueprint.estimatedDuration || ""}\nتجهیزات: ${(blueprint.equipmentItems || blueprint.equipmentAndSetup || []).join("، ")}\nمفهوم: ${blueprint.conceptSummary || ""}\nصحنه‌ها: ${(blueprint.scenes || []).map((s) => `[${s.timeRange}] ${s.title}: ${s.whatToFilm}`).join(" | ")}\nایده‌های وایرال: ${(blueprint.ideaConcepts || []).map((c) => c.title).join("، ")}\nنشانگرهای کات: ${(blueprint.autoCutMarkers || []).map((m) => `[${m.timeRange}] ${m.action}`).join(" | ")}`
         : "";
 
       const conv = history
@@ -665,6 +925,7 @@ export function registerTadvinBinExtendedRoutes(
 
       const prompt = [
         contextText,
+        castContext ? `پروفایل افراد حاضر:\n${castContext}` : "",
         conv ? `گفت‌وگوی قبلی:\n${conv}` : "",
         `سوال جدید کاربر: ${question}`,
       ]
@@ -761,6 +1022,280 @@ export function registerTadvinBinExtendedRoutes(
       });
     } catch (err) {
       console.error("[/api/ai-coach-suggest]", err);
+      const formatted = deps.formatApiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  // 5) Multi-Person Cast & Behavioral Profiler (any platform link + optional notes)
+  app.post("/api/tadvinbin/analyze-people", async (req, res) => {
+    if (!deps.checkRateLimit(req, res, 16)) return;
+    if (!deps.hasValidGeminiKey()) return deps.respondMissingKey(res);
+
+    const rawUrl = typeof req.body?.url === "string" ? req.body.url.trim() : "";
+    const groupTitle = typeof req.body?.title === "string" ? req.body.title.trim().slice(0, 140) : "";
+    const userNotes = typeof req.body?.notes === "string" ? req.body.notes.trim().slice(0, 4000) : "";
+
+    let normalizedUrl = "";
+    if (rawUrl) {
+      const safe = normalizeReferenceUrl(rawUrl);
+      if (!safe) {
+        res.status(400).json({
+          error: "آدرس لینک معتبر نیست. لطفاً یک لینک عمومی http یا https وارد کنید.",
+        });
+        return;
+      }
+      normalizedUrl = safe;
+    }
+
+    if (!normalizedUrl && !userNotes) {
+      res.status(400).json({
+        error: "لطفاً لینک ویدیو/کانال (از هر پلتفرمی) یا توضیح کوتاهی درباره افراد حاضر وارد کنید.",
+      });
+      return;
+    }
+
+    const platform = normalizedUrl ? detectReferencePlatform(normalizedUrl) : "web";
+    const meta = PLATFORM_META[platform];
+    const ytId = platform === "youtube" && normalizedUrl ? extractYouTubeVideoId(normalizedUrl) : null;
+
+    try {
+      let og = { title: "", description: "", siteName: "", thumbnailUrl: "", fetched: false };
+      let analysisBasis: "video_direct" | "metadata_and_notes" | "manual_notes" = "manual_notes";
+      let accessNote = "";
+
+      if (normalizedUrl && platform === "youtube" && ytId) {
+        const canonical = canonicalYouTubeUrl(ytId);
+        try {
+          const r = await fetch(
+            `https://www.youtube.com/oembed?url=${encodeURIComponent(canonical)}&format=json`
+          );
+          if (r.ok) {
+            const j = (await r.json()) as {
+              title?: string;
+              author_name?: string;
+              thumbnail_url?: string;
+            };
+            og = {
+              title: j.title || "",
+              description: "",
+              siteName: j.author_name || "YouTube",
+              thumbnailUrl: j.thumbnail_url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+              fetched: true,
+            };
+          }
+        } catch {
+          // continue cleanly
+        }
+        analysisBasis = "video_direct";
+        accessNote = "ویدیوی یوتیوب برای شناخت دقیق تمام افراد حاضر و رفتارهایشان به‌صورت مستقیم بررسی شد.";
+      } else if (normalizedUrl && platform === "direct_video") {
+        og = {
+          title: groupTitle || normalizedUrl.split("/").pop()?.split("?")[0] || "ویدیوی مستقیم",
+          description: userNotes,
+          siteName: meta.label,
+          thumbnailUrl: "",
+          fetched: true,
+        };
+        analysisBasis = "metadata_and_notes";
+        accessNote = "لینک مستقیم ثبت شد و پروفایل افراد بر اساس اطلاعات لینک و توضیحات شما ساخته شد.";
+      } else if (normalizedUrl) {
+        og = await fetchPublicOpenGraph(normalizedUrl);
+        analysisBasis = og.fetched ? "metadata_and_notes" : "manual_notes";
+        accessNote = og.fetched
+          ? `اطلاعات عمومی صفحه از ${meta.label} خوانده شد و با توضیحات شما درباره افراد ترکیب شد.`
+          : `پلتفرم ${meta.label} دسترسی مستقیم به فریم‌های ویدیو را محدود می‌کند؛ پروفایل بر اساس لینک و یادداشت‌های شما ساخته شد و می‌توانید هر جزئیاتی را ویرایش کنید.`;
+      } else {
+        analysisBasis = "manual_notes";
+        accessNote = "پروفایل بر اساس توضیحات نوشته‌شده شما درباره افراد ساخته شد.";
+      }
+
+      const systemPrompt = `تو روانشناس رفتار رسانه، کارگردان بازیگری و مشاور ارشد تولید محتوا برای سازندگان فارسی هستی.
+وظیفه: با بررسی لینک/ویدیو و توضیحات کاربر، **تمام افراد حاضر (نه فقط یک نفر)** را شناسایی و پروفایل رفتاری، شخصیتی و اخلاقی هر کدام را به زبان فارسی دقیق، محترمانه و کاربردی استخراج کن تا در ادامه پرامپت‌های ضبط و تدوین ویدیو دقیقاً متناسب با خودِ آن افراد ساخته شود.
+قوانین حیاتی صداقت:
+- اگر بیشتر از یک نفر در ویدیو یا یادداشت هست، برای تک‌تک آن‌ها (مثلاً ۲ تا ۶ نفر) یک آیتم جدا در people بساز.
+- اگر نام دقیق کسی را نمی‌دانی، از عنوان قابل‌تشخیص مثل «میزبان اصلی (پیراهن مشکی / سمت راست)» یا «هم‌بازی / مهمان ۱» استفاده کن و هرگز اسم ساختگی نزن.
+- قضاوت توهین‌آمیز نکن؛ خصوصیات اخلاقی/ارزشی را مثبت، سازنده و حرفه‌ای بنویس (مثلاً احترام به مخاطب، طنز سالم، رقابت‌جویی دوستانه).
+- اگر ویدیو مستقیم دیده نشده، صادقانه فقط بر مبنای یادداشت و اطلاعات عمومی پلتفرم پیشنهاد بده.
+
+فقط JSON معتبر با این ساختار دقیق برگردان:
+{
+  "title": "نام کوتاه گروه یا کانال",
+  "summary": "جمع‌بندی شناخت افراد حاضر در ۲ تا ۳ جمله",
+  "groupDynamics": "شیمی، نوع تعامل، کل‌کل یا هماهنگی بین این افراد",
+  "sharedAudienceTone": "لحن مشترک مناسب مخاطب این جمع",
+  "people": [
+    {
+      "name": "نام یا عنوان قابل تشخیص فرد",
+      "role": "نقش در ویدیو (میزبان اصلی، هم‌بازی، مهمان، منتقد، ...)",
+      "personalityTraits": ["ویژگی ۱", "ویژگی ۲", "ویژگی ۳", "ویژگی ۴"],
+      "behavioralStyle": "سبک رفتاری، انرژی و واکنش‌های رایج جلوی دوربین",
+      "moralAndValues": "خصوصیات اخلاقی، حدود شوخی و ارزش‌هایی که رعایت می‌کند",
+      "speakingStyle": "لحن صحبت، سرعت کلام، تکیه‌کلام یا فرم بیان",
+      "humorAndTriggers": "چه نوع شوخی، کل‌کل یا موقعیتی باعث بهترین واکنش او می‌شود",
+      "strengthsOnCamera": "نقاط قوت اصلی او جلوی دوربین",
+      "recordingTips": "پیشنهاد مشخص برای اینکه این فرد در ضبط و اجرا بهتر بدرخشد",
+      "editingNotes": "پیشنهاد مشخص تدوین (زوم، کات، میم، رنگ، زیرنویس، افکت صوتی) مناسب همین فرد",
+      "avoidNotes": "چه نوع شوخی، کات یا افکتی به شخصیت او نمی‌آید"
+    }
+  ]
+}`;
+
+      const userPayloadText = [
+        normalizedUrl ? `لینک منبع: ${normalizedUrl}` : "",
+        `پلتفرم: ${meta.label}`,
+        groupTitle ? `عنوان گروه/ویدیو: ${groupTitle}` : "",
+        og.title ? `عنوان صفحه: ${og.title}` : "",
+        og.siteName ? `کانال/سازنده: ${og.siteName}` : "",
+        og.description ? `توضیحات صفحه: ${og.description}` : "",
+        userNotes
+          ? `توضیحات کاربر درباره افراد، نام‌ها و ویژگی‌ها:\n${userNotes}`
+          : "توضیحات کاربر: (وارد نشده — تمام افراد قابل‌تشخیص را بررسی کن)",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+
+      const modelInput =
+        platform === "youtube" && ytId
+          ? [
+              { type: "text", text: userPayloadText },
+              { type: "video", uri: canonicalYouTubeUrl(ytId), mime_type: "video/mp4" },
+            ]
+          : userPayloadText;
+
+      let rawJson = "";
+      try {
+        rawJson = await runTextInteractionWithFallback(
+          ai,
+          systemPrompt,
+          modelInput,
+          REASONING_CANDIDATES,
+          true,
+          65_000
+        );
+      } catch {
+        if (platform === "youtube" && ytId) {
+          analysisBasis = og.fetched ? "metadata_and_notes" : "manual_notes";
+          accessNote =
+            "دسترسی مستقیم به فریم‌های این ویدیوی یوتیوب ممکن نشد؛ پروفایل افراد بر اساس عنوان، کانال و توضیحات شما ساخته شد.";
+          rawJson = await runTextInteractionWithFallback(
+            ai,
+            systemPrompt,
+            userPayloadText,
+            FAST_CANDIDATES,
+            true,
+            40_000
+          );
+        } else {
+          throw new Error("تحلیل افراد ناموفق بود.");
+        }
+      }
+
+      const parsed = safeParseJsonObject(rawJson) ?? {};
+      const castGroup = sanitizeCastProfileGroup({
+        title: parsed.title || groupTitle || og.title || `افراد ${meta.label}`,
+        sourceUrl: normalizedUrl || undefined,
+        platform,
+        platformLabel: meta.label,
+        thumbnailUrl: og.thumbnailUrl || undefined,
+        summary: parsed.summary,
+        groupDynamics: parsed.groupDynamics,
+        sharedAudienceTone: parsed.sharedAudienceTone,
+        analysisBasis,
+        accessNote,
+        people: parsed.people,
+      });
+
+      res.json({ castGroup });
+    } catch (err) {
+      console.error("[/api/tadvinbin/analyze-people]", err);
+      const formatted = deps.formatApiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  // 6) Specialized Multi-Agent AI Suite (Title/Thumbnail, Script/Caption, SEO/Chapters, Sound/Pacing)
+  app.post("/api/ai-specialist", async (req, res) => {
+    if (!deps.checkRateLimit(req, res, 20)) return;
+    if (!deps.hasValidGeminiKey()) return deps.respondMissingKey(res);
+
+    const rawAgent = String(req.body?.agent || "title_thumbnail");
+    const allowedAgents = new Set<SpecialistAgentId>([
+      "title_thumbnail",
+      "script_caption",
+      "seo_chapters",
+      "sound_pacing",
+    ]);
+    const agent: SpecialistAgentId = allowedAgents.has(rawAgent as SpecialistAgentId)
+      ? (rawAgent as SpecialistAgentId)
+      : "title_thumbnail";
+    const meta = getSpecialistAgentMeta(agent);
+
+    const projectName = typeof req.body?.projectName === "string" ? req.body.projectName.trim().slice(0, 160) : "ویدیو";
+    const duration = Math.max(5, Math.min(43200, Number(req.body?.duration) || 60));
+    const channelMode = typeof req.body?.channelMode === "string" ? req.body.channelMode.slice(0, 40) : "general";
+    const userPrompt = typeof req.body?.prompt === "string" ? req.body.prompt.trim().slice(0, 2000) : "";
+    const castContext = typeof req.body?.castContext === "string" ? req.body.castContext.trim().slice(0, 3200) : "";
+    const segments = Array.isArray(req.body?.segments)
+      ? req.body.segments.slice(0, 30).map((s: Record<string, unknown>) => ({
+          start: Number(s?.start) || 0,
+          end: Number(s?.end) || 0,
+          label: String(s?.label || "").slice(0, 60),
+          keep: Boolean(s?.keep),
+        }))
+      : [];
+
+    const roleSpecificRules: Record<SpecialistAgentId, string> = {
+      title_thumbnail:
+        "حداقل ۵ پیشنهاد شامل عنوان‌های کلیک‌خور صادقانه فارسی، ایده‌های ترکیب‌بندی تامبنیل (متن حداکثر ۳ کلمه‌ای + حس چهره + رنگ‌بندی) و یک readyPrompt برای اعمال تیتر شروع روی تایم‌لاین بده.",
+      script_caption:
+        "شامل ۳ گزینه قلاب گفتاری ۳ ثانیه اول، بازنویسی طبیعی یک دیالوگ یا نریشن کوتاه فارسی، کپشن آماده اینستاگرام/یوتیوب و هشتگ‌های هدفمند باشد. لحن را دقیقاً با افراد حاضر هماهنگ کن.",
+      seo_chapters:
+        "شامل فصل‌بندی دقیق تایم‌کددار از 00:00 تا پایان مدت ویدیو، عنوان و توضیحات سئوشده فارسی، تگ‌های جستجوپذیر و یک کامنت پین‌شده برای گرفتن نظر مخاطب باشد.",
+      sound_pacing:
+        "شامل نقشه بالانس صدا (گوینده، موزیک، افکت‌ها به dB)، پیشنهاد سبک موزیک/BPM، ریتم کات‌ها و آرایه soundCues شامل ۴ تا ۱۰ افکت صوتی دقیق با زمان (بین 0 تا duration)، شناسه sfxId واقعی (whoosh, boom, bass_drop, cinematic_impact, dramatic_hit, riser, pop, badumtss, funny_boing, record_scratch, suspense, shutter, applause, typewriter, rewind, gasp_shock, victory_fanfare, heartbeat) و دلیل انتخاب باشد.",
+    };
+
+    try {
+      const systemPrompt = `تو «${meta.title}» در استودیوی هوش مصنوعی تدوینگر هستی.
+وظیفه تخصصی: ${roleSpecificRules[agent]}
+اگر پروفایل افراد حاضر ارسال شده باشد، خروجی را کاملاً متناسب با شخصیت، اخلاق، شوخی‌ها و لحن همان افراد شخصی‌سازی کن.
+فقط JSON معتبر با این ساختار برگردان:
+{
+  "title": "عنوان کوتاه نتیجه به فارسی",
+  "summary": "جمع‌بندی ۱ تا ۲ جمله‌ای فارسی",
+  "items": [
+    { "heading": "عنوان مورد", "tag": "برچسب کوتاه", "body": "متن دقیق و قابل استفاده" }
+  ],
+  "readyPrompt": "پرامپت آماده و کوتاه برای ارسال به تدوینگر AI (اختیاری)",
+  "soundCues": [
+    { "time": 0.2, "sfxId": "whoosh", "label": "ورود قلاب", "reason": "دلیل کوتاه" }
+  ]
+}`;
+
+      const userText = [
+        `نام پروژه: ${projectName}`,
+        `مدت ویدیو: ${Math.round(duration)} ثانیه | سبک: ${channelMode}`,
+        segments.length > 0 ? `بخش‌های تایم‌لاین: ${JSON.stringify(segments)}` : "",
+        castContext ? `پروفایل افراد حاضر:\n${castContext}` : "",
+        userPrompt ? `درخواست کاربر:\n${userPrompt}` : "درخواست کاربر: بهترین پیشنهاد حرفه‌ای را برای همین پروژه تولید کن.",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+
+      const rawJson = await runTextInteractionWithFallback(
+        ai,
+        systemPrompt,
+        userText,
+        REASONING_CANDIDATES,
+        true,
+        55_000
+      );
+      const parsed = safeParseJsonObject(rawJson) ?? {};
+      const result = sanitizeSpecialistResult(parsed, agent, duration);
+      res.json({ result });
+    } catch (err) {
+      console.error("[/api/ai-specialist]", err);
       const formatted = deps.formatApiError(err);
       res.status(formatted.status).json({ error: formatted.message });
     }

@@ -26,6 +26,7 @@ import type {
   MotionGraphicsStyleId,
 } from "./motionGraphicsPlanner.ts";
 import { DEFAULT_TRACK_IDS } from "./multitrackOps.ts";
+import { createSpeedRampFromPreset } from "./speedRamp.ts";
 
 export interface OfflineCoachSuggestion {
   id: string;
@@ -69,6 +70,10 @@ export function parseOfflineCommandIntent(prompt: string): {
   wantRemoveIntroOutro: boolean;
   wantCalm: boolean;
   wantEnergetic: boolean;
+  wantComedy: boolean;
+  wantHook: boolean;
+  wantSpeedRamp: boolean;
+  wantClearOverlays: boolean;
   quotedText: string | null;
 } {
   const p = prompt.trim().toLowerCase();
@@ -78,9 +83,9 @@ export function parseOfflineCommandIntent(prompt: string): {
   if (speedMatch) {
     const val = Number((speedMatch[1] || speedMatch[2] || "").replace(",", "."));
     if (Number.isFinite(val) && val >= 0.3 && val <= 3) speed = round2(val);
-  } else if (/اسلوموشن|آهسته|کندتر/.test(p)) {
+  } else if (/اسلوموشن|آهسته|کندتر|اسلو/.test(p)) {
     speed = 0.6;
-  } else if (/خیلی تند|سریع‌تر|سریعتر|تند کن|فست/.test(p)) {
+  } else if (/خیلی تند|سریع‌تر|سریعتر|تند کن|فست|تایم\s*لپس/.test(p)) {
     speed = 1.35;
   }
 
@@ -110,25 +115,33 @@ export function parseOfflineCommandIntent(prompt: string): {
   else if (/فلش.*ترنز|فلاش/.test(p)) transition = "flash_cut";
   else if (/زوم\s*پانچ|کوبنده/.test(p)) transition = "zoom_punch";
   else if (/گلیچ/.test(p)) transition = "glitch";
-  else if (/کات|سریع/.test(p)) transition = "cut";
+  else if (/جامپ\s*کات|کات\s*تند|کات|سریع/.test(p)) transition = "cut";
   else if (/ترنزیشن|جابه/.test(p)) transition = "smooth_warp";
 
-  const quotedMatch = prompt.match(/[«"]([^»"]{2,50})[»"]/);
+  const quotedMatch = prompt.match(/[«"]([^»"]{2,60})[»"]/);
   const quotedText = quotedMatch ? quotedMatch[1].trim() : null;
+
+  const wantComedy = /کمدی|میم|طنز|خنده|شوخی|فان|سوتی|پانچ/.test(p);
+  const wantEnergetic =
+    /پرانرژی|هیجانی|وایرال|خفن|حرفه‌ای|حرفه ای|تند|ادیت\s*بزن|تدوین\s*کن|اتومات|کامل|یوتیوب|ریلز|شورت/.test(p);
 
   return {
     speed,
     filter,
     effect,
     transition,
-    wantZoom: /زوم|zoom|پانچ|نزدیک/.test(p),
-    wantSubtitles: /زیرنویس|تیتر|متن|نوشته|کپشن/.test(p) || Boolean(quotedText),
-    wantMeme: /میم|فان|خنده|طنز|شوخی/.test(p),
-    wantSfx: /افکت\s*صدا|صدا|ووش|بوم|sfx|موزیک|هیجان/.test(p),
-    wantTrimShort: /کوتاه|خلاصه|شورت|ریلز|برش|پاک|حذف/.test(p),
-    wantRemoveIntroOutro: /اول.*حذف|آخر.*حذف|سکوت|اضافی/.test(p),
-    wantCalm: /آرام|ساده|تمیز|مینیمال|طبیعت|ولاگ/.test(p),
-    wantEnergetic: /پرانرژی|هیجانی|وایرال|خفن|حرفه‌ای|حرفه ای|تند/.test(p),
+    wantZoom: /زوم|zoom|پانچ|نزدیک|شوک|واکنش/.test(p) || wantComedy || wantEnergetic,
+    wantSubtitles: /زیرنویس|تیتر|متن|نوشته|کپشن|عنوان/.test(p) || Boolean(quotedText) || wantEnergetic,
+    wantMeme: /میم|فان|خنده|طنز|شوخی|کمدی|سوتی/.test(p),
+    wantSfx: /افکت\s*صدا|صدا|ووش|بوم|sfx|موزیک|هیجان|با\s*دام|ویولن/.test(p) || wantComedy || wantEnergetic,
+    wantTrimShort: /کوتاه|خلاصه|شورت|ریلز|برش|کات|پاک|حذف|تند|وایرال|ادیت|تدوین/.test(p),
+    wantRemoveIntroOutro: /اول.*حذف|آخر.*حذف|سکوت|اضافی|خلاصه|کوتاه|تکراری|خسته|ببر|ببُر/.test(p),
+    wantCalm: /آرام|ساده|تمیز|مینیمال|طبیعت|ولاگ|پادکست/.test(p) && !wantComedy,
+    wantEnergetic,
+    wantComedy,
+    wantHook: /قلاب|هوک|۳ ثانیه|شروع/.test(p) || wantEnergetic,
+    wantSpeedRamp: /رمپ|سرعت|اسلو|تایم\s*لپس|مونتاژ/.test(p) || wantEnergetic || wantComedy,
+    wantClearOverlays: /بدون میم|حذف میم|پاک کردن میم|بدون متن/.test(p),
     quotedText,
   };
 }
@@ -151,8 +164,11 @@ export function runOfflineAiEdit(params: {
 } {
   const safeDur = Math.max(5, params.duration || 60);
   const intent = parseOfflineCommandIntent(params.prompt);
+  const isComedyMode =
+    intent.wantComedy || params.channelMode === "comedy" || params.channelMode === "jokes";
   const isQuiet =
-    intent.wantCalm || params.channelMode === "general" || params.channelMode === "vlog";
+    intent.wantCalm ||
+    ((params.channelMode === "podcast" || params.channelMode === "horror") && !isComedyMode);
 
   let baseSegments = params.segments.length
     ? params.segments.map((s) => ({ ...s }))
@@ -174,129 +190,306 @@ export function runOfflineAiEdit(params: {
         },
       ];
 
-  // If user asked to shorten a single long segment, split it cleanly into 3 acts
-  if (intent.wantTrimShort && baseSegments.length === 1 && safeDur >= 15) {
-    const s = baseSegments[0];
-    const d = s.end - s.start;
-    baseSegments = [
-      { ...s, id: uid("off-seg", 0), end: round2(s.start + d * 0.35), label: "شروع سریع", order: 0 },
-      { ...s, id: uid("off-seg", 1), start: round2(s.start + d * 0.35), end: round2(s.start + d * 0.72), label: "لحظه اصلی", category: "climax", order: 1 },
-      { ...s, id: uid("off-seg", 2), start: round2(s.start + d * 0.72), label: "جمع‌بندی", category: "other", order: 2 },
-    ];
+  // Phase 6: ALWAYS perform real multi-beat cutting on long unlocked segments (not only when length === 1!)
+  let addedCutsCount = 0;
+  if (intent.wantTrimShort || intent.wantEnergetic || isComedyMode) {
+    const splitOut: VideoSegment[] = [];
+    const targetSlice = isComedyMode ? 6.5 : intent.wantEnergetic ? 7.5 : 9;
+    const minSplittable = 11;
+
+    baseSegments.forEach((seg) => {
+      const segDur = seg.end - seg.start;
+      if (seg.protected || segDur < minSplittable) {
+        splitOut.push(seg);
+        return;
+      }
+      const pieces = Math.min(6, Math.max(2, Math.round(segDur / targetSlice)));
+      const step = segDur / pieces;
+      for (let i = 0; i < pieces; i++) {
+        const pieceStart = round2(seg.start + i * step);
+        const pieceEnd = i === pieces - 1 ? round2(seg.end) : round2(seg.start + (i + 1) * step);
+        const isHook = splitOut.length === 0 && i === 0;
+        const isMidPeak = i === Math.floor(pieces / 2);
+        const label = isHook
+          ? "قلاب شروع"
+          : isComedyMode && isMidPeak
+          ? "پانچ‌لاین / واکنش"
+          : isMidPeak
+          ? `${seg.label || "بخش"} · اوج`
+          : `${seg.label || "بخش"} · برش ${i + 1}`;
+        splitOut.push({
+          ...seg,
+          id: uid("off-cut", splitOut.length),
+          start: pieceStart,
+          end: pieceEnd,
+          label,
+          category: isHook
+            ? "intro"
+            : isMidPeak
+            ? isComedyMode
+              ? "laugh"
+              : "climax"
+            : i === pieces - 1
+            ? "other"
+            : seg.category,
+          order: splitOut.length,
+        });
+      }
+      addedCutsCount += pieces - 1;
+    });
+    baseSegments = splitOut;
   }
 
+  let removedCount = 0;
+  let rampCount = 0;
   const actions: string[] = [];
   const nextSegments = baseSegments.map((seg, idx) => {
     if (seg.protected) return seg;
-    const next: VideoSegment = { ...seg };
+    const next: VideoSegment = { ...seg, order: idx };
+    const isEven = idx % 2 === 0;
+    const isPeak = idx === Math.floor(baseSegments.length / 2) || seg.category === "climax" || seg.category === "laugh";
+
+    // Speed & dynamic speed ramps
     if (intent.speed !== undefined) {
       next.speed = intent.speed;
-    } else if (intent.wantEnergetic && !intent.wantCalm) {
-      next.speed = 1.12;
+    } else if (intent.wantEnergetic && !isQuiet) {
+      next.speed = isPeak && isComedyMode ? 0.85 : isEven ? 1.08 : 1.15;
     }
+    if (intent.wantSpeedRamp && !isQuiet) {
+      if (isComedyMode && isPeak) {
+        next.speedRamp = createSpeedRampFromPreset("bullet_time");
+        rampCount++;
+      } else if (idx === 0) {
+        next.speedRamp = createSpeedRampFromPreset("flash_in");
+        rampCount++;
+      } else if (isPeak) {
+        next.speedRamp = createSpeedRampFromPreset("hero_slow");
+        rampCount++;
+      } else if (idx % 3 === 1) {
+        next.speedRamp = createSpeedRampFromPreset("montage");
+        rampCount++;
+      }
+    }
+
+    // Dynamic camera mode switches
+    if (!isQuiet && baseSegments.length >= 3) {
+      if (idx === 0 && intent.wantHook) next.camMode = "facecam_full";
+      else if (isPeak) next.camMode = "pip_zoom";
+      else next.camMode = isEven ? "pip" : "gameplay_full";
+    }
+
+    // Color & filter variety
     if (intent.filter) {
       next.filter = intent.filter;
-    } else if (intent.wantCalm && next.filter === "none") {
-      next.filter = "warm";
+    } else if (isComedyMode && isPeak) {
+      next.filter = "noir";
+    } else if (isQuiet && next.filter === "none") {
+      next.filter = params.channelMode === "horror" ? "noir" : "warm";
     } else if (intent.wantEnergetic && next.filter === "none") {
-      next.filter = "vibrant";
+      next.filter = isEven ? "vibrant" : "cinematic";
     }
+
+    // Zoom & motion effects
     if (intent.effect) {
       next.effect = intent.effect;
-      if (intent.wantZoom) next.zoomLevel = Math.max(1.12, next.zoomLevel || 1);
-    } else if (intent.wantZoom && idx % 2 === 0) {
-      next.effect = "punch_in";
-      next.zoomLevel = 1.14;
-    } else if (intent.wantEnergetic && idx === 0) {
-      next.effect = "cinematic_zoom";
-      next.zoomLevel = 1.1;
+      if (intent.wantZoom) next.zoomLevel = Math.max(1.16, next.zoomLevel || 1);
+    } else if (intent.wantZoom && (isEven || isPeak)) {
+      next.effect = isPeak ? "punch_in" : "cinematic_zoom";
+      next.zoomLevel = isPeak ? 1.24 : 1.14;
+    } else if (isComedyMode && isPeak) {
+      next.effect = "shake";
+      next.zoomLevel = 1.22;
     }
+
+    // Transitions
     if (intent.transition) {
-      next.transition = intent.transition;
+      next.transition = idx === 0 ? "cut" : intent.transition;
     } else if (idx > 0) {
-      next.transition = intent.wantCalm ? "fade" : intent.wantEnergetic ? "zoom_punch" : "bokeh_fade";
+      next.transition = isQuiet
+        ? "fade"
+        : isComedyMode
+        ? isEven
+          ? "cut"
+          : "zoom_punch"
+        : intent.wantEnergetic
+        ? isEven
+          ? "flash_cut"
+          : "zoom_punch"
+        : "bokeh_fade";
     }
-    if (intent.wantRemoveIntroOutro && baseSegments.length >= 3 && idx === baseSegments.length - 1) {
+
+    // Non-destructive dead-air/filler cuts when trimming/summarizing
+    const shouldTrimSlice =
+      (intent.wantRemoveIntroOutro || intent.wantTrimShort) &&
+      baseSegments.length >= 5 &&
+      !isPeak &&
+      idx !== 0 &&
+      (idx === baseSegments.length - 1 || (baseSegments.length >= 8 && idx % 4 === 3));
+    if (shouldTrimSlice) {
       next.keep = false;
+      removedCount++;
     }
     return next;
   });
 
-  if (intent.speed !== undefined) actions.push(`سرعت روی ${intent.speed}x تنظیم شد`);
-  if (intent.filter) actions.push(`فیلتر رنگ «${intent.filter}» اعمال شد`);
-  else if (intent.wantCalm) actions.push("رنگ گرم و آرام اعمال شد");
-  else if (intent.wantEnergetic) actions.push("رنگ زنده و ریتم سریع اعمال شد");
-  if (intent.wantZoom || intent.effect) actions.push("زوم و افکت حرکتی روی پلان‌ها قرار گرفت");
-  if (intent.transition) actions.push(`ترنزیشن «${intent.transition}» تنظیم شد`);
-  if (intent.wantRemoveIntroOutro && baseSegments.length >= 3) {
-    actions.push("پانل انتهایی برای شروع تمیزتر مخفی شد (قابل بازگردانی)");
-  }
+  if (addedCutsCount > 0) actions.push(`${addedCutsCount} برش جدید روی تایم‌لاین`);
+  if (removedCount > 0) actions.push(`${removedCount} پلان کم‌انرژی حذف غیرمخرب (قابل بازگردانی)`);
+  if (rampCount > 0) actions.push(`${rampCount} رمپ سرعت`);
+  if (intent.speed !== undefined) actions.push(`سرعت روی ${intent.speed}x`);
+  if (intent.filter) actions.push(`فیلتر «${intent.filter}»`);
+  else if (isComedyMode) actions.push("رنگ پرانرژی + noir روی لحظه اوج");
+  else if (isQuiet) actions.push("رنگ گرم و آرام");
+  else if (intent.wantEnergetic) actions.push("رنگ زنده و ریتم سریع");
+  if (intent.wantZoom || intent.effect) actions.push("پانچ‌زوم و افکت حرکتی");
 
+  const keptSegments = nextSegments.filter((s) => s.keep);
+
+  // Synced SFX events across cuts & climax
   const sfxEvents: SfxEvent[] = [...(params.existingSfx || [])];
-  if (intent.wantSfx || (intent.wantEnergetic && !isQuiet)) {
-    nextSegments.forEach((seg, idx) => {
-      if (idx > 0 && sfxEvents.length < 8) {
+  let addedSfx = 0;
+  if (intent.wantSfx && !intent.wantClearOverlays) {
+    const targetCuts = keptSegments.slice(0, 10);
+    targetCuts.forEach((seg, idx) => {
+      if (sfxEvents.length >= 16) return;
+      const isPeak = seg.category === "climax" || seg.category === "laugh";
+      if (idx === 0) {
+        sfxEvents.push({
+          id: uid("off-sfx", idx),
+          time: round2(clamp(seg.start + 0.05, 0, safeDur - 0.1)),
+          sfxId: isComedyMode ? "mp3_wow" : "whoosh",
+          volume: isQuiet ? 0.45 : 0.72,
+          label: isComedyMode ? "واو شروع طنز" : "ووش قلاب شروع",
+          trackId: DEFAULT_TRACK_IDS.sfx,
+        });
+        addedSfx++;
+      } else if (isPeak) {
+        sfxEvents.push({
+          id: uid("off-sfx", idx),
+          time: round2(clamp(seg.start + 0.15, 0, safeDur - 0.1)),
+          sfxId: isComedyMode ? "badumtss" : "boom",
+          volume: 0.78,
+          label: isComedyMode ? "با دام تس پانچ‌لاین" : "بوم اوج لحظه",
+          trackId: DEFAULT_TRACK_IDS.sfx,
+        });
+        addedSfx++;
+      } else if (idx % 2 === 1) {
         sfxEvents.push({
           id: uid("off-sfx", idx),
           time: round2(clamp(seg.start, 0, safeDur - 0.1)),
-          sfxId: idx % 2 === 0 ? "pop" : "whoosh",
-          volume: isQuiet ? 0.45 : 0.68,
-          label: idx % 2 === 0 ? "پاپ نرم" : "ووش ترنزیشن",
+          sfxId: idx % 4 === 1 ? "whoosh" : "pop",
+          volume: isQuiet ? 0.4 : 0.62,
+          label: idx % 4 === 1 ? "ووش برش" : "پاپ ترنزیشن",
           trackId: DEFAULT_TRACK_IDS.sfx,
         });
+        addedSfx++;
       }
     });
-    actions.push("افکت صوتی هماهنگ با برش‌ها اضافه شد");
+    if (addedSfx > 0) actions.push(`${addedSfx} افکت صوتی هماهنگ`);
   }
 
-  const memeEvents: MemeEvent[] = [...(params.existingMemes || [])];
-  if (intent.wantMeme) {
-    const mid = nextSegments[Math.min(1, nextSegments.length - 1)];
-    const start = round2(clamp(mid.start + 1, 0, Math.max(0, safeDur - 2.5)));
-    memeEvents.push({
-      id: uid("off-meme", 0),
-      start,
-      end: round2(Math.min(safeDur, start + 2.5)),
-      memeId: "cool_dog",
-      caption: "عالی!",
-      x: 0.78,
-      y: 0.25,
-      scale: 0.9,
-      animation: "pop",
-      trackId: DEFAULT_TRACK_IDS.image,
-    });
-    actions.push("یک میم واکنش روی لحظه کلیدی قرار گرفت");
+  // Meme events for comedy/meme/viral commands
+  const memeEvents: MemeEvent[] = intent.wantClearOverlays ? [] : [...(params.existingMemes || [])];
+  let addedMemes = 0;
+  if ((intent.wantMeme || isComedyMode) && !intent.wantClearOverlays && !isQuiet) {
+    const candidates = keptSegments.slice(1);
+    const memePool: Array<{ memeId: MemeEvent["memeId"]; caption: string }> = isComedyMode
+      ? [
+          { memeId: "shocked_cat", caption: "پشمام! 😂" },
+          { memeId: "wait_what", caption: "این دیگه چی بود؟" },
+          { memeId: "mind_blown", caption: "منفجر شدم!" },
+        ]
+      : [
+          { memeId: "cool_dog", caption: "عالی!" },
+          { memeId: "mind_blown", caption: "چه لحظه‌ای!" },
+        ];
+    const maxMemes = isComedyMode ? 3 : 2;
+    for (let i = 0; i < Math.min(maxMemes, candidates.length); i++) {
+      const seg = candidates[Math.min(candidates.length - 1, Math.floor(((i + 0.5) * candidates.length) / maxMemes))];
+      const start = round2(clamp(seg.start + 0.5, 0, Math.max(0, safeDur - 2.6)));
+      const pick = memePool[i % memePool.length];
+      memeEvents.push({
+        id: uid("off-meme", i),
+        start,
+        end: round2(Math.min(safeDur, start + 2.4)),
+        memeId: pick.memeId,
+        caption: pick.caption,
+        x: i % 2 === 0 ? 0.78 : 0.22,
+        y: 0.26,
+        scale: 0.9,
+        animation: isComedyMode ? "bounce" : "pop",
+        trackId: DEFAULT_TRACK_IDS.image,
+      });
+      addedMemes++;
+    }
+    if (addedMemes > 0) actions.push(`${addedMemes} میم واکنشی`);
   }
 
-  const textOverlays: TextOverlay[] = [...(params.existingTexts || [])];
-  if (intent.wantSubtitles) {
-    const first = nextSegments.find((s) => s.keep) || nextSegments[0];
-    const start = round2(clamp(first.start + 0.3, 0, Math.max(0, safeDur - 2)));
-    textOverlays.push({
-      id: uid("off-txt", 0),
-      start,
-      end: round2(Math.min(safeDur, start + Math.min(3.5, first.end - first.start))),
-      text: intent.quotedText || (isQuiet ? "شروع یک لحظه زیبا" : "این لحظه رو ببین!"),
-      style: isQuiet ? "subtitle" : "bold_pop",
-      x: 0.5,
-      y: isQuiet ? 0.82 : 0.22,
-      scale: 1,
-      animIn: isQuiet ? "fade" : "elastic_pop",
-      animOut: "fade",
-      trackId: DEFAULT_TRACK_IDS.text,
-    });
-    actions.push("متن/تیتر فارسی قابل ویرایش اضافه شد");
+  // Persian text overlays: hook + mid callout + outro CTA
+  const textOverlays: TextOverlay[] = intent.wantClearOverlays ? [] : [...(params.existingTexts || [])];
+  let addedTexts = 0;
+  if (intent.wantSubtitles && !intent.wantClearOverlays) {
+    const first = keptSegments[0] || nextSegments[0];
+    const mid = keptSegments[Math.floor(keptSegments.length / 2)] || first;
+    const last = keptSegments[keptSegments.length - 1] || first;
+
+    const addTxt = (
+      idx: number,
+      seg: VideoSegment,
+      text: string,
+      style: TextStyleId,
+      y: number,
+      maxLen = 3.2
+    ) => {
+      const start = round2(clamp(seg.start + 0.2, 0, Math.max(0, safeDur - 1.6)));
+      textOverlays.push({
+        id: uid("off-txt", idx),
+        start,
+        end: round2(Math.min(safeDur, start + Math.min(maxLen, Math.max(1.5, seg.end - seg.start - 0.2)))),
+        text,
+        style,
+        x: 0.5,
+        y,
+        scale: 1,
+        animIn: isQuiet ? "fade" : "elastic_pop",
+        animOut: "fade",
+        trackId: DEFAULT_TRACK_IDS.text,
+      });
+      addedTexts++;
+    };
+
+    addTxt(
+      0,
+      first,
+      intent.quotedText ||
+        (isComedyMode ? "آماده‌اید برای این سوتی؟ 😂" : isQuiet ? "شروع یک لحظه زیبا" : "تا آخرش ببین! 🔥"),
+      isQuiet ? "subtitle" : "bold_pop",
+      isQuiet ? 0.82 : 0.2
+    );
+    if (mid.id !== first.id) {
+      addTxt(
+        1,
+        mid,
+        isComedyMode ? "اینجاش بهترین تیکه‌ست! 💀" : "نقطه اوج ویدیو!",
+        isComedyMode ? "meme_top" : "comic_burst",
+        0.78,
+        2.8
+      );
+    }
+    if (last.id !== first.id && last.id !== mid.id) {
+      addTxt(2, last, "لایک و سابسکرایب یادت نره ❤️", "lower_third", 0.84, 3);
+    }
+    if (addedTexts > 0) actions.push(`${addedTexts} تیتر/زیرنویس فارسی`);
   }
 
   const prefix = params.isQuotaFallback
-    ? "سهمیه سرویس ابری موقتاً پر بود — با موتور هوشمند محلی (رایگان و نامحدود) انجام شد: "
-    : "در حالت آفلاین با موتور هوشمند محلی (رایگان و نامحدود) انجام شد: ";
+    ? "سهمیه سرویس ابری موقتاً پر بود — با موتور هوشمند محلی انجام شد: "
+    : "تدوین با موتور هوشمند محلی انجام شد: ";
 
   return {
     summary:
       actions.length > 0
         ? `${prefix}${actions.join(" · ")}.`
-        : `${prefix}تنظیمات نور، ریتم و ترنزیشن نرم روی کل تایم‌لاین اعمال شد.`,
+        : `${prefix}تنظیمات نور، ریتم، برش و ترنزیشن روی کل تایم‌لاین اعمال شد.`,
     segments: nextSegments,
     sfxEvents,
     memeEvents,
@@ -539,9 +732,10 @@ export function buildOfflineMotionGraphicsPlan(params: {
   const active = segs.length > 0 ? segs : [{ start: 0, end: safeDur, label: "لحظه اصلی" }];
   const intensity = clamp(params.intensity || 0.9, 0.3, 1.5);
 
-  const isCalm = params.styleId === "cinematic_minimal";
-  const isNews = params.styleId === "news_lower_third";
+  const isCalm = params.styleId === "cinematic_minimal" || params.styleId === "documentary_clean";
+  const isNews = params.styleId === "news_lower_third" || params.styleId === "tutorial_callout";
   const isNeon = params.styleId === "neon_pop" || params.styleId === "gaming_pulse";
+  const is3d = params.styleId === "3d_pop";
 
   const textStyle: TextStyleId = isCalm
     ? "subtitle"
@@ -549,6 +743,8 @@ export function buildOfflineMotionGraphicsPlan(params: {
     ? "glass_card"
     : isNeon
     ? "neon_glow"
+    : is3d
+    ? "gradient_pop"
     : "bold_pop";
 
   const textOverlays: TextOverlay[] = active.slice(0, 3).map((seg, idx) => {
@@ -558,14 +754,30 @@ export function buildOfflineMotionGraphicsPlan(params: {
       id: uid("off-mg-txt", idx),
       start,
       end,
-      text: seg.label && seg.label.trim().length >= 2 ? seg.label.trim().slice(0, 28) : idx === 0 ? "شروع داستان" : "ادامه ماجرا",
+      text:
+        params.styleId === "tutorial_callout"
+          ? `نکته ${idx + 1}: ${(seg.label && seg.label.trim().length >= 2 ? seg.label.trim() : "مرحله مهم").slice(0, 22)}`
+          : seg.label && seg.label.trim().length >= 2
+          ? seg.label.trim().slice(0, 28)
+          : idx === 0
+          ? "شروع داستان"
+          : "ادامه ماجرا",
       style: textStyle,
       x: 0.5,
       y: isCalm || isNews ? 0.8 : 0.22,
-      scale: isCalm ? 0.95 : 1.08,
-      animIn: isCalm ? "fade" : isNews ? "typewriter" : "elastic_pop",
+      scale: isCalm ? 0.95 : is3d ? 1.12 : 1.08,
+      animIn: isCalm
+        ? "fade"
+        : params.styleId === "tutorial_callout"
+        ? "word_by_word"
+        : isNews
+        ? "typewriter"
+        : is3d
+        ? "flip_3d"
+        : "elastic_pop",
       animOut: "fade",
-      fontFamily: isCalm ? "Vazirmatn" : "Lalezar",
+      fontFamily: isCalm ? "Vazirmatn" : is3d ? "Sahel" : "Lalezar",
+      aevfxStyle: is3d ? "text_extrusion_3d" : undefined,
       trackId: DEFAULT_TRACK_IDS.text,
     };
   });
