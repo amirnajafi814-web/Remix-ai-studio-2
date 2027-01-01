@@ -59,6 +59,18 @@ import {
 import { SegmentsManager } from "./components/SegmentsManager";
 import { TopBar } from "./components/TopBar";
 import { WelcomeScreen } from "./components/WelcomeScreen";
+import {
+  loadSavedAppTheme,
+  saveAndApplyAppTheme,
+  type AppThemeId,
+} from "./data/appThemes";
+import {
+  applyApprovedAiCuts,
+  extractProposedAiCuts,
+  type ProposedAiCut,
+} from "./utils/aiCutProposal";
+import { AiCutApprovalModal } from "./components/AiCutApprovalModal";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 
 const AccountModal = lazy(() =>
   import("./components/AccountModal").then((m) => ({ default: m.AccountModal }))
@@ -92,6 +104,9 @@ const StylePickerModal = lazy(() =>
 );
 const PreUploadModal = lazy(() =>
   import("./components/PreUploadModal").then((m) => ({ default: m.PreUploadModal }))
+);
+const StudioGuideModal = lazy(() =>
+  import("./components/StudioGuideModal").then((m) => ({ default: m.StudioGuideModal }))
 );
 import type { PreUploadChoice } from "./components/PreUploadModal";
 import { StudioPerfProxyBar } from "./components/StudioPerfProxyBar";
@@ -171,6 +186,8 @@ import type {
   VideoSegment,
 } from "./types/editor";
 import { createAevfxClip } from "./utils/aevfxEngine";
+import { resolveAppRuntimeMode } from "./utils/appMode";
+import { hasUnseenGuideUpdate } from "./data/appGuideData";
 import { postAiJson } from "./utils/aiClient";
 import {
   buildOfflineAiDirectorPlan,
@@ -186,7 +203,11 @@ import {
 } from "./utils/motionGraphicsPlanner";
 import { buildEditorStateFromShort } from "./utils/shortsPlanner";
 import { applyEditingStylePresetToState } from "./utils/creativeOps";
-import { DEMO_DURATION, subscribeNatureBackdropReady } from "./utils/demoCanvas";
+import {
+  DEMO_DURATION,
+  rotateDemoBackdrop,
+  subscribeNatureBackdropReady,
+} from "./utils/demoCanvas";
 import type { PresetApplyFlags } from "./components/CreativePresetsPanel";
 import {
   probeExportCapabilities,
@@ -283,7 +304,7 @@ import {
 
 const DEFAULT_PROJECT_ID = "default-remix-project";
 const PERF_PROFILE_KEY = "tadvingar_perf_profile";
-const MAX_OPFS_AUTO_COPY_BYTES = RECOMMENDED_MAX_OPFS_FILE_BYTES; // 8 GB per file (30 GB target studio cap)
+const MAX_OPFS_AUTO_COPY_BYTES = Math.min(RECOMMENDED_MAX_OPFS_FILE_BYTES, 400 * 1024 * 1024); // Safe 400MB OPFS auto-copy cap for phones/APK
 
 function getInitialPerfProfile(): PerformanceProfile {
   try {
@@ -342,6 +363,22 @@ export default function App() {
   const [importingVault, setImportingVault] = useState(false);
   const multiMediaInputRef = useRef<HTMLInputElement>(null);
 
+  const [appThemeId, setAppThemeId] = useState<AppThemeId>(() => loadSavedAppTheme());
+  const handleChangeAppTheme = useCallback((id: AppThemeId) => {
+    setAppThemeId(id);
+    const applied = saveAndApplyAppTheme(id);
+    showToast(`تم «${applied.name}» اعمال شد.`);
+  }, []);
+  const [pendingAiCutProposal, setPendingAiCutProposal] = useState<{
+    promptLabel: string;
+    summary: string;
+    proposedSegments: VideoSegment[];
+    cuts: ProposedAiCut[];
+    sfxEvents: SfxEvent[];
+    memeEvents: MemeEvent[];
+    textOverlays: TextOverlay[];
+    imageProposals?: ImageSuggestion[];
+  } | null>(null);
   const [channelMode, setChannelMode] = useState<ChannelModeId>("general");
   const [projectName, setProjectName] = useState("ویدیوی جدید — فضای آزاد");
   const [isDemoMode, setIsDemoMode] = useState(true);
@@ -679,6 +716,15 @@ export default function App() {
   });
   const [stylePickerOpen, setStylePickerOpen] = useState(false);
   const [preUploadOpen, setPreUploadOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [hasGuideUpdate, setHasGuideUpdate] = useState(() => hasUnseenGuideUpdate());
+  const runtimeMode = useMemo(
+    () =>
+      typeof window !== "undefined"
+        ? resolveAppRuntimeMode(window.location.search)
+        : "online",
+    []
+  );
   const [pendingUploadTarget, setPendingUploadTarget] = useState<"single" | "multi">("single");
   const [pendingEnterStudioAfterStyle, setPendingEnterStudioAfterStyle] = useState(false);
   const [editingStyleGoal, setEditingStyleGoal] = useState("");
@@ -1458,8 +1504,12 @@ export default function App() {
       currentTimeRef.current = clamped;
       setCurrentTime(clamped);
       lastTriggeredSfxRef.current.clear();
-      if (!isDemoRef.current && videoRef.current) {
-        videoRef.current.currentTime = clamped;
+      if (!isDemoRef.current && videoRef.current && videoRef.current.readyState >= 1) {
+        try {
+          videoRef.current.currentTime = clamped;
+        } catch {
+          // ignore transient seek error before metadata ready
+        }
       }
       syncFacecamTime(clamped);
     },
@@ -1546,11 +1596,16 @@ export default function App() {
         const rawSpeed = seg ? getSpeedAtTime(seg, t) : 1;
         const speed = Math.max(0.25, Math.min(4, rawSpeed * playbackSpeedRef.current));
 
-        if (!isDemoRef.current && videoRef.current) {
+        if (!isDemoRef.current && videoRef.current && videoRef.current.readyState >= 1) {
           if (Math.abs(videoRef.current.playbackRate - speed) > 0.04) {
-            videoRef.current.playbackRate = speed;
+            try {
+              videoRef.current.playbackRate = speed;
+            } catch {
+              // ignore unsupported playbackRate error
+            }
           }
-          t = videoRef.current.currentTime;
+          const mediaTime = videoRef.current.currentTime;
+          if (Number.isFinite(mediaTime)) t = mediaTime;
         } else {
           t += dt * speed;
         }
@@ -1731,11 +1786,20 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleRedo, handleUndo, togglePlay]);
 
-  // Upload main gameplay video (streams into OPFS for safe reload recovery!)
+  // Upload main video (instant direct playback for ANY file size; delayed background OPFS cache only for <= 400MB!)
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
-    if (videoObjectUrl) URL.revokeObjectURL(videoObjectUrl);
+    if (proxyAbortRef.current) {
+      proxyAbortRef.current.abort();
+      proxyAbortRef.current = null;
+    }
+    if (mainProxyUrl) {
+      URL.revokeObjectURL(mainProxyUrl);
+      setMainProxyUrl(null);
+    }
+    const prevUrl = videoObjectUrl;
     const url = URL.createObjectURL(file);
     skipNextMetadataResetRef.current = false;
     setVideoFile(file);
@@ -1746,34 +1810,40 @@ export default function App() {
     setAiError(null);
     setSubError(null);
     videoAudioConnectedRef.current = false;
-    e.target.value = "";
+    previewDirtyRef.current = true;
+    if (prevUrl) {
+      window.setTimeout(() => URL.revokeObjectURL(prevUrl), 400);
+    }
 
-    // Skip duplicating giant files beyond safe OPFS auto-copy ceiling or free browser space
+    // Skip duplicating giant files beyond safe 400MB mobile ceiling or free space
     const safeDynamicCeiling =
       storageInfo?.freeBytes != null
-        ? Math.min(MAX_OPFS_AUTO_COPY_BYTES, Math.max(512 * 1024 * 1024, storageInfo.freeBytes * 0.75))
+        ? Math.min(MAX_OPFS_AUTO_COPY_BYTES, Math.max(128 * 1024 * 1024, storageInfo.freeBytes * 0.45))
         : MAX_OPFS_AUTO_COPY_BYTES;
     if (file.size > safeDynamicCeiling) {
       setOversizedSourceNotice(
-        `فایل «${file.name}» بزرگ‌تر از سقف کپی خودکار (${(safeDynamicCeiling / (1024 ** 3)).toFixed(1)} GB) است (${(file.size / (1024 ** 3)).toFixed(1)} GB). برای جلوگیری از پر شدن حافظه دستگاه، بدون کپی اضافه به‌صورت مستقیم خوانده می‌شود — لطفاً فایل اصلی را روی دستگاه نگه دارید.`
+        `فایل سنگین «${file.name}» (${(file.size / (1024 ** 3)).toFixed(2)} GB) برای جلوگیری از لگ و پر شدن حافظه بدون کپی اضافه، مستقیم پخش می‌شود.`
       );
+      showToast("ویدیوی سنگین بدون کپی اضافه بارگذاری شد — برای نرمی بیشتر «ساخت پروکسی» را بزن.");
       return;
     }
 
     setOversizedSourceNotice(null);
-    // Stream original file safely into OPFS (never into localStorage)
-    void saveMediaToOpfs(file, {
-      id: "main-video",
-      kind: "main_video",
-      name: file.name,
-      mimeType: file.type || "video/mp4",
-      sizeBytes: file.size,
-    }).then((ref) => {
-      if (ref) {
-        setMediaRefs((prev) => ({ ...prev, mainVideo: ref }));
-        void estimateDeviceStorage().then(setStorageInfo).catch(() => {});
-      }
-    });
+    // Delay background OPFS copy slightly so <video> decodes & paints frame 0 instantly with zero main-thread/IO contention
+    window.setTimeout(() => {
+      void saveMediaToOpfs(file, {
+        id: "main-video",
+        kind: "main_video",
+        name: file.name,
+        mimeType: file.type || "video/mp4",
+        sizeBytes: file.size,
+      }).then((ref) => {
+        if (ref) {
+          setMediaRefs((prev) => ({ ...prev, mainVideo: ref }));
+          void estimateDeviceStorage().then(setStorageInfo).catch(() => {});
+        }
+      });
+    }, 900);
   };
 
   // Upload second reaction Facecam video (streams into OPFS)
@@ -1919,7 +1989,15 @@ export default function App() {
     setHistoryFuture([]);
     setSelection({ type: "segment", id: segments[0].id });
     seekTo(0);
-    setAspectRatio("16:9");
+    if (vid.videoWidth > 0 && vid.videoHeight > 0) {
+      const ratio = vid.videoHeight > vid.videoWidth * 1.1
+        ? "9:16"
+        : Math.abs(vid.videoWidth - vid.videoHeight) < 80
+        ? "1:1"
+        : "16:9";
+      setAspectRatio(ratio);
+    }
+    previewDirtyRef.current = true;
   };
 
   const handleChangeChannelMode = (mode: ChannelModeId) => {
@@ -1963,6 +2041,10 @@ export default function App() {
   };
 
   const handleClearMainVideo = () => {
+    if (proxyAbortRef.current) {
+      proxyAbortRef.current.abort();
+      proxyAbortRef.current = null;
+    }
     const oldOpfsKey = mediaRefs?.mainVideo?.opfsKey;
     if (oldOpfsKey) {
       void deleteMediaFromOpfs(oldOpfsKey).catch(() => {});
@@ -1980,6 +2062,51 @@ export default function App() {
     setSourceVideoSize(null);
     handleUseDemo();
     showToast("ویدیوی آپلودشده پاک شد و محیط به حالت پیش‌فرض بازگشت.");
+  };
+
+  const handleClearAllMedia = () => {
+    if (proxyAbortRef.current) {
+      proxyAbortRef.current.abort();
+      proxyAbortRef.current = null;
+    }
+    if (mediaRefs?.mainVideo?.opfsKey) {
+      void deleteMediaFromOpfs(mediaRefs.mainVideo.opfsKey).catch(() => {});
+    }
+    if (mediaRefs?.facecamVideo?.opfsKey) {
+      void deleteMediaFromOpfs(mediaRefs.facecamVideo.opfsKey).catch(() => {});
+    }
+    (mediaRefs?.audioClips || []).forEach((r) => {
+      if (r.opfsKey) void deleteMediaFromOpfs(r.opfsKey).catch(() => {});
+    });
+    (mediaRefs?.brollVideos || []).forEach((r) => {
+      if (r.opfsKey) void deleteMediaFromOpfs(r.opfsKey).catch(() => {});
+    });
+    if (mainProxyUrl) {
+      URL.revokeObjectURL(mainProxyUrl);
+      setMainProxyUrl(null);
+    }
+    if (facecamObjectUrl) {
+      URL.revokeObjectURL(facecamObjectUrl);
+      setFacecamObjectUrl(null);
+    }
+    (stateRef.current.audioClips || []).forEach((c) => {
+      if (c.objectUrl?.startsWith("blob:")) URL.revokeObjectURL(c.objectUrl);
+    });
+    (stateRef.current.videoOverlayClips || []).forEach((c) => {
+      if (c.objectUrl?.startsWith("blob:")) URL.revokeObjectURL(c.objectUrl);
+    });
+    (stateRef.current.memeEvents || []).forEach((m) => {
+      if (m.customImageUrl?.startsWith("blob:")) URL.revokeObjectURL(m.customImageUrl);
+    });
+    audioBlobCacheRef.current.clear();
+    brollBlobCacheRef.current.clear();
+    setFacecamFile(null);
+    setFacecamName(null);
+    setMediaRefs({});
+    setOversizedSourceNotice(null);
+    setSourceVideoSize(null);
+    handleUseDemo();
+    showToast("همه فایل‌های آپلودشده (ویدیو، فیس‌کم، صدا و عکس‌ها) با موفقیت پاک شدند.");
   };
 
   const createSnapshot = useCallback(
@@ -2300,23 +2427,33 @@ export default function App() {
       if (files.length === 0) return;
       setImportingVault(true);
       try {
-        const savedItems = await saveMultipleFilesToVault(files);
+        // INSTANT NON-BLOCKING: attach every uploaded file to preview & timeline immediately (never block on OPFS/Vault!)
         let placedMain = !isDemoMode && Boolean(videoObjectUrl);
         let cursorTime = Number(Math.max(0, currentTimeRef.current).toFixed(2));
         let addedBroll = 0;
         let addedAudio = 0;
         let addedVisual = 0;
+        let addedMain = 0;
+        const vaultCandidates: File[] = [];
 
         for (let i = 0; i < files.length; i++) {
           const file = files[i];
           const kind = classifyMediaFile(file);
-          const vaultMeta = savedItems[i];
           if (!kind) continue;
+          if (file.size <= MAX_OPFS_AUTO_COPY_BYTES) {
+            vaultCandidates.push(file);
+          }
 
           if (kind === "video") {
+            const url = URL.createObjectURL(file);
             if (!placedMain) {
               placedMain = true;
-              const url = URL.createObjectURL(file);
+              addedMain++;
+              if (mainProxyUrl) {
+                URL.revokeObjectURL(mainProxyUrl);
+                setMainProxyUrl(null);
+              }
+              const prevMain = videoObjectUrl;
               skipNextMetadataResetRef.current = false;
               setVideoFile(file);
               setVideoObjectUrl(url);
@@ -2325,46 +2462,23 @@ export default function App() {
               setProjectName(file.name.replace(/\.[^/.]+$/, ""));
               if (targetRatio) setAspectRatio(targetRatio);
               videoAudioConnectedRef.current = false;
-              if (vaultMeta?.opfsKey) {
-                setMediaRefs((prev) => ({
-                  ...prev,
-                  mainVideo: {
-                    id: vaultMeta.id,
-                    kind: "main_video",
-                    name: file.name,
-                    mimeType: file.type || "video/mp4",
-                    sizeBytes: file.size,
-                    durationSec: vaultMeta.durationSec,
-                    opfsKey: vaultMeta.opfsKey!,
-                    createdAt: Date.now(),
-                  },
-                }));
+              previewDirtyRef.current = true;
+              if (prevMain) {
+                window.setTimeout(() => URL.revokeObjectURL(prevMain), 400);
+              }
+              if (file.size > MAX_OPFS_AUTO_COPY_BYTES) {
+                setOversizedSourceNotice(
+                  `فایل سنگین «${file.name}» (${(file.size / (1024 ** 3)).toFixed(2)} GB) به‌صورت مستقیم پخش می‌شود.`
+                );
+              } else {
+                setOversizedSourceNotice(null);
               }
             } else {
               const id = createSegmentId("broll");
-              const url = URL.createObjectURL(file);
-              const dur = vaultMeta?.durationSec || 5;
+              const dur = 6;
               brollBlobCacheRef.current.set(id, file);
-              if (vaultMeta?.opfsKey) {
-                setMediaRefs((prev) => ({
-                  ...prev,
-                  brollVideos: [
-                    ...(prev.brollVideos || []),
-                    {
-                      id: vaultMeta.id,
-                      kind: "broll_video",
-                      name: file.name,
-                      mimeType: file.type || "video/mp4",
-                      sizeBytes: file.size,
-                      durationSec: dur,
-                      opfsKey: vaultMeta.opfsKey!,
-                      createdAt: Date.now(),
-                    },
-                  ],
-                }));
-              }
               const start = cursorTime;
-              const end = Number(Math.min(Math.max(duration, start + 5), start + Math.min(6, dur)).toFixed(2));
+              const end = Number(Math.min(Math.max(duration, start + 6), start + dur).toFixed(2));
               cursorTime = Number((start + 1.5).toFixed(2));
               const clip: OverlayVideoClip = {
                 id,
@@ -2379,7 +2493,6 @@ export default function App() {
                 width: 0.42,
                 opacity: 1,
                 volume: 0.85,
-                mediaRefId: vaultMeta?.id,
                 objectUrl: url,
               };
               commitState((prev) => ({
@@ -2394,34 +2507,14 @@ export default function App() {
           } else if (kind === "audio") {
             const clipId = createSegmentId("aud");
             const url = URL.createObjectURL(file);
-            const dur = vaultMeta?.durationSec || 10;
             audioBlobCacheRef.current.set(clipId, file);
-            if (vaultMeta?.opfsKey) {
-              setMediaRefs((prev) => ({
-                ...prev,
-                audioClips: [
-                  ...(prev.audioClips || []),
-                  {
-                    id: vaultMeta.id,
-                    kind: "audio_clip",
-                    name: file.name,
-                    mimeType: file.type || "audio/mpeg",
-                    sizeBytes: file.size,
-                    durationSec: dur,
-                    opfsKey: vaultMeta.opfsKey!,
-                    createdAt: Date.now(),
-                  },
-                ],
-              }));
-            }
             const clip: AudioClip = {
               id: clipId,
               name: file.name.replace(/\.[^/.]+$/, "").slice(0, 40),
               start: cursorTime,
-              duration: Number(dur.toFixed(2)),
+              duration: 10,
               trimStart: 0,
               volume: 0.85,
-              mediaRefId: vaultMeta?.id,
               objectUrl: url,
             };
             cursorTime = Number((cursorTime + 0.8).toFixed(2));
@@ -2434,9 +2527,9 @@ export default function App() {
             }));
             addedAudio++;
           } else if (kind === "image" || kind === "gif") {
-            const dataUrl =
-              file.size <= 6 * 1024 * 1024
-                ? await fileToDataUrl(file)
+            const imgUrl =
+              file.size <= 3 * 1024 * 1024
+                ? await fileToDataUrl(file).catch(() => URL.createObjectURL(file))
                 : URL.createObjectURL(file);
             const start = cursorTime;
             const end = Number(Math.max(start + 2.8, Math.min(Math.max(duration, start + 3), start + 3)).toFixed(2));
@@ -2451,7 +2544,7 @@ export default function App() {
               y: 0.45,
               scale: 0.85,
               animation: "pop",
-              customImageUrl: dataUrl,
+              customImageUrl: imgUrl,
             };
             commitState((prev) => ({
               ...prev,
@@ -2464,18 +2557,26 @@ export default function App() {
           }
         }
 
-        await refreshHomeData();
         const parts: string[] = [];
-        if (savedItems.length > 0) parts.push(`${savedItems.length} فایل در خزانه ذخیره شد`);
+        if (addedMain > 0) parts.push("ویدیوی اصلی بارگذاری شد");
         if (addedBroll > 0) parts.push(`${addedBroll} ویدیو`);
         if (addedVisual > 0) parts.push(`${addedVisual} عکس/گیف`);
         if (addedAudio > 0) parts.push(`${addedAudio} صدا`);
         showToast(parts.join(" · ") || "فایل معتبری پیدا نشد.");
+
+        // Background vault backup ONLY for smaller files so UI stays instant and lag-free
+        if (vaultCandidates.length > 0) {
+          window.setTimeout(() => {
+            void saveMultipleFilesToVault(vaultCandidates)
+              .then(() => refreshHomeData())
+              .catch(() => {});
+          }, 1200);
+        }
       } finally {
         setImportingVault(false);
       }
     },
-    [commitState, duration, isDemoMode, refreshHomeData, showToast, videoObjectUrl]
+    [commitState, duration, isDemoMode, mainProxyUrl, refreshHomeData, showToast, videoObjectUrl]
   );
 
   const handleCreateProjectWithFiles = useCallback(
@@ -2592,6 +2693,66 @@ export default function App() {
       // Save automatic recovery snapshot before AI modifies timeline
       await createSnapshot(`قبل از دستور: ${trimmed.slice(0, 28)}`, "pre_ai");
 
+      // In dedicated Offline Emergency Backup mode (?mode=offline), execute the local AI engine instantly
+      if (runtimeMode === "offline") {
+        const offline = runOfflineAiEdit({
+          prompt: trimmed,
+          duration,
+          channelMode,
+          segments: stateRef.current.segments,
+          existingSfx: stateRef.current.sfxEvents,
+          existingMemes: stateRef.current.memeEvents,
+          existingTexts: stateRef.current.textOverlays,
+          isQuotaFallback: false,
+        });
+        const merged = mergeAiSegmentsRespectingProtected(
+          stateRef.current.segments,
+          offline.segments
+        );
+        const proposedCuts = extractProposedAiCuts(stateRef.current.segments, merged);
+        if (proposedCuts.length > 0) {
+          setPendingAiCutProposal({
+            promptLabel: trimmed,
+            summary: offline.summary,
+            proposedSegments: merged,
+            cuts: proposedCuts,
+            sfxEvents: offline.sfxEvents,
+            memeEvents: offline.memeEvents,
+            textOverlays: offline.textOverlays,
+          });
+          showToast(`پیشنهاد ${proposedCuts.length} برش آماده شد — منتظر تأیید شما.`);
+          return;
+        }
+        commitState({
+          ...stateRef.current,
+          segments: merged,
+          sfxEvents: offline.sfxEvents,
+          memeEvents: offline.memeEvents,
+          textOverlays: offline.textOverlays,
+        });
+        const firstKeep = merged.find((s) => s.keep);
+        if (firstKeep) {
+          setSelection({ type: "segment", id: firstKeep.id });
+          seekTo(firstKeep.start);
+        }
+        setAiHistory((prev) => [
+          {
+            id: `hist-${Date.now()}`,
+            prompt: trimmed,
+            summary: offline.summary,
+            timestamp: getNowClock(),
+          },
+          ...prev.slice(0, 10),
+        ]);
+        setQuickPrompt("");
+        setAiError(null);
+        showToast(offline.summary);
+        setDesktopDrawerTab("segments");
+        setMobileMode("edit");
+        setMobileSheetTab("segments");
+        return;
+      }
+
       const keyframes = await extractKeyframes(
         videoRef.current,
         isDemoMode,
@@ -2668,6 +2829,49 @@ export default function App() {
         Array.isArray(data.textOverlays) && (data.textOverlays.length > 0 || explicitClear)
           ? data.textOverlays
           : stateRef.current.textOverlays;
+
+      const proposedCuts = extractProposedAiCuts(stateRef.current.segments, mergedSegments);
+      if (proposedCuts.length > 0) {
+        const proposals: ImageSuggestion[] = Array.isArray(data.imageSuggestions)
+          ? data.imageSuggestions.map(
+              (
+                sug: {
+                  title: string;
+                  reason: string;
+                  visualPrompt: string;
+                  caption: string;
+                  time: number;
+                  duration?: number;
+                  includeHosts?: boolean;
+                },
+                idx: number
+              ) => ({
+                id: createSegmentId(`isug-${idx}`),
+                title: sug.title,
+                reason: sug.reason,
+                visualPrompt: sug.visualPrompt,
+                caption: sug.caption,
+                time: sug.time,
+                duration: sug.duration || 3,
+                includeHosts: Boolean(sug.includeHosts),
+                status: "pending",
+              })
+            )
+          : [];
+        setPendingAiCutProposal({
+          promptLabel: trimmed,
+          summary: data.summary || "بررسی برش‌های پیشنهادی قبل از حذف از ویدیو",
+          proposedSegments: mergedSegments,
+          cuts: proposedCuts,
+          sfxEvents: nextSfx,
+          memeEvents: nextMemes,
+          textOverlays: nextTexts,
+          imageProposals: proposals.length > 0 ? proposals : undefined,
+        });
+        setQuickPrompt("");
+        showToast(`هوش مصنوعی ${proposedCuts.length} برش پیشنهاد داد — منتظر اجازه شما.`);
+        return;
+      }
 
       commitState({
         ...stateRef.current,
@@ -4526,6 +4730,46 @@ export default function App() {
     showToast("تمام موارد این لایه پاک شد (قابل واگرد با Undo).");
   };
 
+  // Single-batch instant clear of all timeline segments so large timelines never freeze
+  const handleClearAllSegments = useCallback(() => {
+    const safeDur = Math.max(1, durationRef.current || DEMO_DURATION);
+    void createSnapshot("قبل از پاک‌سازی همه بخش‌ها", "manual");
+    const freshSeg: VideoSegment = {
+      id: createSegmentId("seg-reset"),
+      start: 0,
+      end: safeDur,
+      keep: true,
+      label: "ویدیوی کامل (بازنشانی‌شده)",
+      speed: 1,
+      filter: "none",
+      effect: "none",
+      transition: "cut",
+      transitionDuration: 0.35,
+      zoomLevel: 1,
+      order: 0,
+    };
+    commitState((prev) => ({
+      ...prev,
+      segments: [freshSeg],
+      sfxEvents: [],
+      memeEvents: [],
+      textOverlays: [],
+      animatedOverlays: [],
+      fxClips: [],
+      transitionClips: [],
+      aevfxClips: [],
+    }));
+    setSelection({ type: "segment", id: freshSeg.id });
+    seekTo(0);
+    showToast("همه بخش‌ها یکجا و بدون هنگ پاک شدند (قابل واگرد با Undo).");
+  }, [commitState, createSnapshot, seekTo]);
+
+  const handleRotateDemoBackdrop = useCallback(() => {
+    const next = rotateDemoBackdrop();
+    previewDirtyRef.current = true;
+    showToast(`پس‌زمینه نمونه تغییر کرد: ${next.label}`);
+  }, []);
+
   const handleZoomFit = () => {
     const targetZoom = Math.max(
       0.02,
@@ -5181,6 +5425,9 @@ export default function App() {
       setProjectName(`${candidate.title} (Shorts)`);
       setExportOpen(true);
     },
+    onUploadShortVideo: () => {
+      fileInputRef.current?.click();
+    },
     retentionReport,
     onRetentionReportChange: setRetentionReport,
     onSendHookToShorts: (hookText: string) => {
@@ -5465,6 +5712,8 @@ export default function App() {
     onClearTrack: handleClearTrack,
     onToggleSkipDeleted: () => setSkipDeleted((v) => !v),
     onRestoreAllSegments: handleRestoreAllSegments,
+    onClearAllSegments: handleClearAllSegments,
+    onRotateDemoBackdrop: handleRotateDemoBackdrop,
     onUploadMainVideo: () => handleOpenPreUpload("single"),
     onClearMainVideo: handleClearMainVideo,
     onUpdateTrack: handleUpdateTrack,
@@ -5530,6 +5779,23 @@ export default function App() {
         ),
       })),
     onUpdateTextOverlay: handleUpdateText,
+    onAddTextOverlay: (overlay: TextOverlay) => {
+      commitState((prev) => ({
+        ...prev,
+        tracks: ensureTracks(prev.tracks).map((t) =>
+          t.id === DEFAULT_TRACK_IDS.text ? { ...t, visible: true } : t
+        ),
+        textOverlays: [...prev.textOverlays, overlay],
+      }));
+    },
+    onDeleteTextOverlay: handleDeleteText,
+    onOpenAutoSubtitles: () => {
+      if (window.innerWidth >= 1024) {
+        setDesktopDrawerTab("subtitles");
+      } else {
+        openMobileSheet("subtitles");
+      }
+    },
     onUpdateSfxEvent: handleUpdateSfxEvent,
   };
 
@@ -5667,8 +5933,16 @@ export default function App() {
           ref={videoRef}
           src={proxySettings.enabled && mainProxyUrl ? mainProxyUrl : videoObjectUrl || undefined}
           playsInline
+          preload="metadata"
+          muted={muted}
           onLoadedMetadata={handleVideoLoadedMetadata}
-          className="hidden"
+          onLoadedData={() => { previewDirtyRef.current = true; }}
+          onCanPlay={() => { previewDirtyRef.current = true; }}
+          onSeeked={() => { previewDirtyRef.current = true; }}
+          onError={() => {
+            showToast("فرمت این ویدیو روی این مرورگر قابل پخش نبود — از «پروکسی و گوشی» یا فایل MP4 استفاده کن.");
+          }}
+          className="fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none"
         />
       )}
       {facecamObjectUrl && (
@@ -5676,7 +5950,10 @@ export default function App() {
           ref={facecamVideoRef}
           src={facecamObjectUrl}
           playsInline
-          className="hidden"
+          preload="metadata"
+          onLoadedData={() => { previewDirtyRef.current = true; }}
+          onSeeked={() => { previewDirtyRef.current = true; }}
+          className="fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none"
         />
       )}
 
@@ -5690,6 +5967,7 @@ export default function App() {
         onUploadClick={() => handleOpenPreUpload("single")}
         onMultiUploadClick={() => handleOpenPreUpload("multi")}
         onClearVideo={handleClearMainVideo}
+        onClearAllMedia={handleClearAllMedia}
         onUseDemo={handleUseDemo}
         onSaveProject={handleSaveProject}
         onExitProject={() => void handleExitProject()}
@@ -5701,6 +5979,14 @@ export default function App() {
         onOpenAccount={() => setAccountModalOpen(true)}
         onExportClick={() => setExportOpen(true)}
         onOpenTadvinBin={() => openTadvinBinMode("analyze")}
+        onOpenGuide={() => {
+          setGuideOpen(true);
+          setHasGuideUpdate(false);
+        }}
+        hasGuideUpdate={hasGuideUpdate}
+        runtimeMode={runtimeMode}
+        appThemeId={appThemeId}
+        onChangeAppTheme={handleChangeAppTheme}
         styleLabel={getChannelModeConfig(channelMode).shortName}
         onOpenStylePicker={() => {
           setPendingEnterStudioAfterStyle(false);
@@ -5810,35 +6096,37 @@ export default function App() {
                   : "flex lg:hidden"
               }`}
             >
-              <Suspense
-                fallback={
-                  <div className="flex-1 flex items-center justify-center bg-[#0E0B0A] text-[#FBF4ED] text-sm">
-                    در حال بارگذاری تدوین‌بین...
-                  </div>
-                }
-              >
-                <TadvinBinWorkspace
-                  embedded
-                  initialTab={tadvinBinTab}
-                  activeStyleBridge={activeStyleBridge}
-                  onSetActiveStyleBridge={setActiveStyleBridge}
-                  castGroups={castGroups}
-                  activeCastGroupId={activeCastSelection?.groupId ?? null}
-                  activeCastPersonIds={activeCastPersonIds}
-                  castContext={activeCastContext}
-                  onAddOrUpdateCastGroup={handleAddOrUpdateCastGroup}
-                  onDeleteCastGroup={handleDeleteCastGroup}
-                  onSelectActiveCast={handleSelectActiveCast}
-                  onClose={() => {
-                    if (typeof window !== "undefined" && window.innerWidth < 1024) {
-                      setMobileMode("edit");
-                    } else {
-                      setDesktopWorkspaceMode("editor");
-                    }
-                  }}
-                  onSendPromptToEditor={handleTadvinBinSendPrompt}
-                />
-              </Suspense>
+              <ErrorBoundary key={`tb-${tadvinBinTab}`}>
+                <Suspense
+                  fallback={
+                    <div className="flex-1 flex flex-col items-center justify-center gap-2 bg-[#0E0B0A] text-[#FBF4ED] text-sm">
+                      <span>در حال بارگذاری تدوین‌بین...</span>
+                    </div>
+                  }
+                >
+                  <TadvinBinWorkspace
+                    embedded
+                    initialTab={tadvinBinTab}
+                    activeStyleBridge={activeStyleBridge}
+                    onSetActiveStyleBridge={setActiveStyleBridge}
+                    castGroups={castGroups}
+                    activeCastGroupId={activeCastSelection?.groupId ?? null}
+                    activeCastPersonIds={activeCastPersonIds}
+                    castContext={activeCastContext}
+                    onAddOrUpdateCastGroup={handleAddOrUpdateCastGroup}
+                    onDeleteCastGroup={handleDeleteCastGroup}
+                    onSelectActiveCast={handleSelectActiveCast}
+                    onClose={() => {
+                      if (typeof window !== "undefined" && window.innerWidth < 1024) {
+                        setMobileMode("edit");
+                      } else {
+                        setDesktopWorkspaceMode("editor");
+                      }
+                    }}
+                    onSendPromptToEditor={handleTadvinBinSendPrompt}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             </div>
           )}
 
@@ -5981,6 +6269,7 @@ export default function App() {
 
             <div
               ref={previewStageRef}
+              data-testid="video-preview-stage"
               className="relative shrink-0 lg:flex-1 lg:min-h-0 flex items-center justify-center p-1 sm:p-1.5 lg:p-2 overflow-hidden"
               style={
                 typeof window !== "undefined" && window.innerWidth < 1024
@@ -6545,6 +6834,13 @@ export default function App() {
             }
           }}
           onOpenTadvinBin={(tab) => openTadvinBinMode((tab as TadvinBinTab) || "analyze")}
+          onOpenGuide={() => {
+            setGuideOpen(true);
+            setHasGuideUpdate(false);
+          }}
+          hasGuideUpdate={hasGuideUpdate}
+          appThemeId={appThemeId}
+          onChangeAppTheme={handleChangeAppTheme}
           onSignIn={() => void authState.signInWithGoogle()}
           onCreateProject={(opts) => void handleCreateProject(opts)}
           onCreateProjectWithFiles={(files, ratio, opts) =>
@@ -6640,6 +6936,114 @@ export default function App() {
             }}
             onConfirmStyle={handleConfirmEditingStyle}
           />
+        )}
+
+        {pendingAiCutProposal && (
+          <AiCutApprovalModal
+            open={true}
+            promptLabel={pendingAiCutProposal.promptLabel}
+            summary={pendingAiCutProposal.summary}
+            cuts={pendingAiCutProposal.cuts}
+            onApprove={(approvedIds) => {
+              const p = pendingAiCutProposal;
+              const proposedIdSet = new Set(p.cuts.map((c) => c.id));
+              const finalSegments = applyApprovedAiCuts(
+                p.proposedSegments,
+                approvedIds,
+                proposedIdSet
+              );
+              commitState({
+                ...stateRef.current,
+                segments: finalSegments,
+                sfxEvents: p.sfxEvents,
+                memeEvents: p.memeEvents,
+                textOverlays: p.textOverlays,
+              });
+              if (p.imageProposals && p.imageProposals.length > 0) {
+                setImageSuggestions((prev) => [
+                  ...p.imageProposals!,
+                  ...prev.filter((x) => x.status !== "rejected"),
+                ]);
+                setImageModalOpen(true);
+              }
+              const firstKeep = finalSegments.find((s) => s.keep);
+              if (firstKeep) {
+                setSelection({ type: "segment", id: firstKeep.id });
+                seekTo(firstKeep.start);
+              }
+              setAiHistory((prev) => [
+                {
+                  id: `hist-${Date.now()}`,
+                  prompt: p.promptLabel,
+                  summary: `${p.summary} (${approvedIds.size} برش تأیید شد)`,
+                  timestamp: getNowClock(),
+                },
+                ...prev.slice(0, 10),
+              ]);
+              setPendingAiCutProposal(null);
+              showToast(`اعمال شد: ${approvedIds.size} بخش با اجازه شما حذف شد.`);
+              setDesktopDrawerTab("segments");
+              setMobileMode("edit");
+              setMobileSheetTab("segments");
+            }}
+            onKeepAll={() => {
+              const p = pendingAiCutProposal;
+              const proposedIdSet = new Set(p.cuts.map((c) => c.id));
+              const keptSegments = applyApprovedAiCuts(
+                p.proposedSegments,
+                new Set<string>(),
+                proposedIdSet
+              );
+              commitState({
+                ...stateRef.current,
+                segments: keptSegments,
+                sfxEvents: p.sfxEvents,
+                memeEvents: p.memeEvents,
+                textOverlays: p.textOverlays,
+              });
+              setPendingAiCutProposal(null);
+              showToast("کل ویدیو حفظ شد و فقط متن، میم و افکت‌های پیشنهادی اعمال شدند.");
+            }}
+            onCancel={() => {
+              setPendingAiCutProposal(null);
+              showToast("تغییری اعمال نشد.");
+            }}
+          />
+        )}
+
+        {guideOpen && (
+          <ErrorBoundary key="studio-guide-boundary">
+            <Suspense
+              fallback={
+                <div
+                  dir="rtl"
+                  className="fixed inset-0 z-[85] flex items-center justify-center bg-black/75 text-[#FBF4ED] text-sm"
+                >
+                  در حال باز کردن راهنما...
+                </div>
+              }
+            >
+              <StudioGuideModal
+                open={guideOpen}
+                runtimeMode={runtimeMode}
+                onClose={() => setGuideOpen(false)}
+                onOpenAiTab={(sub) => {
+                  setShowWelcome(false);
+                  setAiDrawerSubTab(sub);
+                  setDesktopDrawerTab(sub);
+                  setMobileMode("ai");
+                }}
+                onOpenTadvinBin={() => {
+                  setShowWelcome(false);
+                  openTadvinBinMode("analyze");
+                }}
+                onOpenProjects={() => {
+                  setShowWelcome(false);
+                  setProjectModalOpen(true);
+                }}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {preUploadOpen && (

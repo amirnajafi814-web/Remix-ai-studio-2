@@ -264,6 +264,32 @@ const AVAILABLE_MEMES = [
   "stk_heart",
   "stk_money",
   "stk_star",
+  // Iranian, global & animated GIF memes
+  "ir_tea_drama",
+  "ir_tahdig_king",
+  "ir_taxi_math",
+  "en_this_is_fine",
+  "en_skeleton_wait",
+  "en_sigma_hero",
+  "ir_gif_salam",
+  "ir_gif_khoobe",
+  "ir_gif_vaghean",
+  "ir_gif_bodo",
+  "en_gif_mindblown",
+  "en_gif_nope",
+  "en_gif_bruh_spin",
+  "en_gif_sheesh",
+  // 10 New Viral Shorts & Reels Reaction Memes
+  "sh_fa_stop",
+  "sh_fa_plot_twist",
+  "sh_fa_secret",
+  "sh_fa_legend",
+  "sh_fa_mistake",
+  "sh_en_hold_up",
+  "sh_en_wait_what",
+  "sh_en_boom_fact",
+  "sh_en_real_talk",
+  "sh_en_ratio",
 ];
 
 const AVAILABLE_TEXT_STYLES = [
@@ -277,6 +303,13 @@ const AVAILABLE_TEXT_STYLES = [
   "comic_burst",
   "handwritten_tag",
   "breaking_news",
+  "text_3d",
+  "gradient_pop",
+  "outlined_shadow",
+  "glass_card",
+  "metallic_chrome",
+  "embossed",
+  "animated_bg",
 ];
 
 const AVAILABLE_CATEGORIES = [
@@ -926,6 +959,23 @@ async function callGeminiWithRetry<T>(
 
 async function createServer() {
   const app = express();
+  // Allow installed PWA / APK / WebView clients on alternate origins to reach /api/* cleanly
+  app.use("/api", (req, res, next) => {
+    const origin = req.headers.origin;
+    res.setHeader("Access-Control-Allow-Origin", origin || "*");
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
+    res.setHeader(
+      "Access-Control-Allow-Headers",
+      "Content-Type, Authorization, X-Requested-With, X-Video-Filename, X-Video-Mime"
+    );
+    res.setHeader("Access-Control-Max-Age", "86400");
+    if (req.method === "OPTIONS") {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
   app.use(express.json({ limit: "20mb" }));
 
   const sendAiHealth = (_req: express.Request, res: express.Response) => {
@@ -2110,8 +2160,14 @@ ${isShortTarget ? "توجه ویژه: این یک ویدیوی کوتاه/رند
       const count = Math.max(2, Math.min(6, Math.round(Number(body.count) || 4)));
       const minDur = Math.max(8, Math.min(45, Number(body.minDurationSec) || 15));
       const maxDur = Math.max(minDur + 5, Math.min(90, Number(body.maxDurationSec) || 55));
+      const topic =
+        typeof body.topic === "string" ? body.topic.trim().slice(0, 200) : "";
+      const description =
+        typeof body.description === "string" ? body.description.trim().slice(0, 800) : "";
+      const scenarioTechnique =
+        typeof body.scenarioTechnique === "string" ? body.scenarioTechnique.trim().slice(0, 60) : "";
       const customPrompt =
-        typeof body.customPrompt === "string" ? body.customPrompt.trim().slice(0, 600) : "";
+        typeof body.customPrompt === "string" ? body.customPrompt.trim().slice(0, 800) : "";
       const preferredHook =
         typeof body.preferredHook === "string" ? body.preferredHook.trim().slice(0, 200) : "";
       const segmentsSummary = Array.isArray(body.segments)
@@ -2145,13 +2201,16 @@ ${isShortTarget ? "توجه ویژه: این یک ویدیوی کوتاه/رند
         }
       }
 
-      const instruction = `تو تدوینگر حرفه‌ای YouTube Shorts برای کانال‌های فارسی هستی.
+      const instruction = `تو کارگردان حرفه‌ای YouTube Shorts و Instagram Reels فارسی هستی.
 سبک کانال: ${channelMode} — ${channelHint}
 مدت کل ویدیو: ${duration.toFixed(1)} ثانیه
-تعداد شورتز درخواستی: ${count} ایده متفاوت (خنده‌دار، هیجانی، بهترین واکنش، پیچش غیرمنتظره، دیالوگ طلایی)
+تعداد شورتز درخواستی: ${count} ایده کاملاً متفاوت
 بازه مدت هر شورت: بین ${minDur} تا ${maxDur} ثانیه
-${preferredHook ? `قلاب منتخب کاربر از استودیوی Hook & Retention (در شورت اول/مرتبط لحاظ کن): «${preferredHook}»` : ""}
-${customPrompt ? `توضیحات تکمیلی کاربر: ${customPrompt}` : ""}
+${topic ? `موضوع اصلی مدنظر کاربر: «${topic}»` : ""}
+${description ? `توضیحات و هدف ویدیو: ${description}` : ""}
+${scenarioTechnique ? `تکنیک سناریوی وایرال: ${scenarioTechnique}` : ""}
+${preferredHook ? `قلاب منتخب کاربر (در شورت اول لحاظ کن): «${preferredHook}»` : ""}
+${customPrompt ? `دستور تکمیلی کاربر: ${customPrompt}` : ""}
 
 ساختار فعلی پلان‌های تایم‌لاین:
 ${JSON.stringify(segmentsSummary)}
@@ -2159,36 +2218,46 @@ ${JSON.stringify(segmentsSummary)}
 زیرنویس‌ها/متن‌های موجود:
 ${JSON.stringify(subtitlesSummary)}
 
-قوانین مهم:
-- خروجی کاملاً فارسی، طبیعی، انسانی و واقعی بر اساس محتوای موجود باشد؛ از وعده‌های کلیک‌بیت دروغین پرهیز کن.
+قوانین دقیق:
+- خروجی کاملاً فارسی، طبیعی، وایرال و کاربردی باشد.
 - همه بازه‌های start و end حتماً بین 0 و ${duration.toFixed(1)} باشند.
-- از زیاده‌روی در میم و افکت پرهیز کن (فقط ۲ تا ۳ نقطه کلیدی در هر شورت).
-- فقط از memeId های مجاز (${AVAILABLE_MEMES.slice(0, 28).join(", ")}) و sfxId های مجاز (${AVAILABLE_SFX.join(", ")}) استفاده کن.
-- estimatedScore یک امتیاز تخمینی منطقی بین 55 تا 95 باشد (واقع‌بینانه، نه همیشه ۹۹).`;
+- برای هر شورت حتماً **۲ تا ۳ میم متنوع و جدید** از لیست مجاز انتخاب کن (مخصوصاً میم‌های ایرانی و شورتز: sh_fa_stop, sh_fa_plot_twist, sh_fa_secret, sh_fa_legend, sh_fa_mistake, sh_en_hold_up, sh_en_wait_what, sh_en_boom_fact, sh_en_real_talk, sh_en_ratio, ir_tea_drama, ir_tahdig_king, ir_taxi_math, ir_gif_khoobe, ir_gif_vaghean, en_gif_mindblown, en_gif_sheesh).
+- برای هر شورت **۳ تا ۵ افکت صوتی (SFX)** هماهنگ با میم‌ها و کات‌ها بگذار.
+- برای هر cut یک transition مدرن (مثل zoom_punch, flash_cut, neon_sweep, bokeh_fade, whip_left, whip_right, glitch, smooth_warp, slash_reveal, fire_line) انتخاب کن.
+- برای هر caption **سبک، رنگ، اندازه، فونت و انیمیشن متفاوت و جذاب** تعیین کن:
+  * style از: ${AVAILABLE_TEXT_STYLES.join(", ")}
+  * customColor: کد هگز پرکنتراست (مثل #FBBF24, #22D3EE, #FB7185, #FFFFFF, #34D399)
+  * fontFamily از: Lalezar, Vazirmatn, Readex Pro, Sahel, Changa, Baloo Bhaijaan 2
+  * scale: بین 0.9 تا 1.35 (برای قلاب بزرگ‌تر)
+  * animIn از: elastic_pop, whip_zoom, glitch_flash, typewriter, word_by_word, bounce, slide_up, flip_3d, combo_epic
+- لیست کامل memeId های مجاز: ${AVAILABLE_MEMES.join(", ")}
+- لیست کامل sfxId های مجاز: ${AVAILABLE_SFX.join(", ")}
+- cameraMode فقط از مقادیر: pip, pip_zoom, facecam_full, gameplay_full
+- estimatedScore عددی واقع‌بینانه بین 62 تا 95 باشد.`;
 
       contentBlocks.push({ type: "text", text: instruction });
 
-      const shortsSystem = `تو تدوینگر حرفه‌ای YouTube Shorts برای کانال‌های فارسی هستی.
+      const shortsSystem = `تو کارگردان حرفه‌ای YouTube Shorts و Instagram Reels فارسی هستی.
 فقط یک شیء JSON معتبر برگردان (بدون توضیح اضافی یا markdown) با این ساختار دقیق:
 {
   "summary": "خلاصه کوتاه فارسی",
   "shorts": [
     {
       "id": "s1",
-      "title": "عنوان جذاب و واقعی فارسی",
+      "title": "عنوان جذاب فارسی",
       "hookLine": "جمله قلاب ۳ ثانیه اول",
       "style": "funny|exciting|reaction|twist|dialogue|fast_viral",
-      "reason": "چرا این بخش پتانسیل شورتز دارد",
+      "reason": "چرا این بخش وایرال می‌شود",
       "start": 0,
-      "end": 15,
+      "end": 18,
       "cropFocusX": 0.5,
       "cropFocusY": 0.45,
       "musicMood": "پرانرژی / طنز / دراماتیک",
-      "estimatedScore": 78,
-      "cuts": [{"start":0,"end":15,"label":"برش","speed":1,"effect":"none","zoomLevel":1,"freezeFrame":false,"cameraMode":"normal"}],
-      "captions": [{"timeOffset":0,"duration":3,"text":"متن کوتاه"}],
-      "memes": [{"timeOffset":4,"duration":2,"memeId":"shocked_cat","caption":"کپشن"}],
-      "sfx": [{"timeOffset":0.2,"sfxId":"whoosh","label":"افکت"}]
+      "estimatedScore": 84,
+      "cuts": [{"start":0,"end":9,"label":"قلاب شروع","speed":1.08,"effect":"punch_in","transition":"zoom_punch","zoomLevel":1.15,"freezeFrame":false,"cameraMode":"gameplay_full"}],
+      "captions": [{"timeOffset":0,"duration":2.8,"text":"متن کوتاه","style":"bold_pop","customColor":"#FBBF24","fontFamily":"Lalezar","scale":1.2,"animIn":"elastic_pop","y":0.22}],
+      "memes": [{"timeOffset":3.5,"duration":2,"memeId":"sh_fa_stop","caption":"صبر کن!"}],
+      "sfx": [{"timeOffset":0.1,"sfxId":"whoosh","label":"ووش ورود","volume":0.78}]
     }
   ]
 }`;

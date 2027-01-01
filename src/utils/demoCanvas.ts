@@ -6,51 +6,119 @@ import type { ChannelModeId } from "../types/editor";
 
 export const DEMO_DURATION = 60;
 
-const NATURE_BACKDROP_SRC = "/assets/nature-backdrop.jpg";
+export interface DemoBackdropScene {
+  id: string;
+  label: string;
+  src: string;
+}
 
+export const DEMO_BACKDROP_SCENES: DemoBackdropScene[] = [
+  { id: "alpine_nature", label: "کوهستان و جنگل سپیده‌دم", src: "/assets/nature-backdrop.jpg" },
+  { id: "minimal_office", label: "میز کار مینیمال روشن", src: "/src/assets/images/bg_minimal_office_1798460226083.jpg" },
+  { id: "podcast_desk", label: "استودیو پادکست گرم", src: "/src/assets/images/bg_podcast_desk_1798460225424.jpg" },
+  { id: "cyber_city", label: "شهر مدرن شبانه", src: "/src/assets/images/bg_cyber_city_1798460226900.jpg" },
+  { id: "gaming_studio", label: "استودیو تولید محتوا", src: "/src/assets/images/bg_gaming_studio_1798460225475.jpg" },
+];
+
+const BACKDROP_SESSION_KEY = "tadvingar_demo_backdrop_idx_v1";
+
+function pickInitialBackdropIndex(): number {
+  if (typeof window === "undefined") return 0;
+  try {
+    const raw = window.localStorage.getItem(BACKDROP_SESSION_KEY);
+    const prevIdx = raw !== null ? Number(raw) : -1;
+    const nextIdx = Number.isFinite(prevIdx)
+      ? (Math.max(0, Math.floor(prevIdx)) + 1) % DEMO_BACKDROP_SCENES.length
+      : Math.floor(Math.random() * DEMO_BACKDROP_SCENES.length);
+    window.localStorage.setItem(BACKDROP_SESSION_KEY, String(nextIdx));
+    return nextIdx;
+  } catch {
+    return 0;
+  }
+}
+
+let _currentBackdropIdx = pickInitialBackdropIndex();
 let _natureImg: HTMLImageElement | null = null;
 let _natureImgLoaded = false;
 let _natureImgFailed = false;
+let _loadedSrc = "";
 const _natureReadyListeners = new Set<() => void>();
+
+export function getCurrentDemoBackdropMeta(): DemoBackdropScene {
+  return DEMO_BACKDROP_SCENES[_currentBackdropIdx % DEMO_BACKDROP_SCENES.length];
+}
+
+export function rotateDemoBackdrop(): DemoBackdropScene {
+  _currentBackdropIdx = (_currentBackdropIdx + 1) % DEMO_BACKDROP_SCENES.length;
+  try {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(BACKDROP_SESSION_KEY, String(_currentBackdropIdx));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  _natureImg = null;
+  _natureImgLoaded = false;
+  _natureImgFailed = false;
+  _loadedSrc = "";
+  getNatureBackdropImage();
+  return getCurrentDemoBackdropMeta();
+}
 
 export function subscribeNatureBackdropReady(listener: () => void): () => void {
   if (_natureImgLoaded) {
     listener();
-    return () => {};
   }
   _natureReadyListeners.add(listener);
-  // Start loading eagerly if running in a browser
   getNatureBackdropImage();
   return () => {
     _natureReadyListeners.delete(listener);
   };
 }
 
+function notifyBackdropListeners(): void {
+  for (const cb of _natureReadyListeners) {
+    try {
+      cb();
+    } catch {
+      // ignore listener error
+    }
+  }
+}
+
 function getNatureBackdropImage(): HTMLImageElement | null {
   if (typeof Image === "undefined") return null;
-  if (_natureImgFailed) return null;
-  if (!_natureImg) {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.decoding = "async";
-    img.onload = () => {
-      _natureImgLoaded = true;
-      for (const cb of _natureReadyListeners) {
-        try {
-          cb();
-        } catch {
-          // ignore listener error
-        }
-      }
-      _natureReadyListeners.clear();
-    };
-    img.onerror = () => {
-      _natureImgFailed = true;
-      _natureReadyListeners.clear();
-    };
-    img.src = NATURE_BACKDROP_SRC;
-    _natureImg = img;
+  const active = getCurrentDemoBackdropMeta();
+  if (_natureImg && _loadedSrc === active.src) {
+    return _natureImgLoaded && _natureImg.naturalWidth > 0 ? _natureImg : null;
   }
+  if (_natureImgFailed && _loadedSrc === active.src) return null;
+
+  _loadedSrc = active.src;
+  _natureImgLoaded = false;
+  _natureImgFailed = false;
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.decoding = "async";
+  img.onload = () => {
+    if (_loadedSrc !== active.src) return;
+    _natureImgLoaded = true;
+    notifyBackdropListeners();
+  };
+  img.onerror = () => {
+    if (_loadedSrc !== active.src) return;
+    // Gracefully fall back to bundled alpine backdrop if a secondary image fails offline
+    if (active.src !== DEMO_BACKDROP_SCENES[0].src) {
+      _currentBackdropIdx = 0;
+      _natureImg = null;
+      _loadedSrc = "";
+      getNatureBackdropImage();
+      return;
+    }
+    _natureImgFailed = true;
+  };
+  img.src = active.src;
+  _natureImg = img;
   return _natureImgLoaded && _natureImg.naturalWidth > 0 ? _natureImg : null;
 }
 

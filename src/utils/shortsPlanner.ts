@@ -61,6 +61,7 @@ export function normalizeShortsCandidate(
             speed: clamp(Number(c.speed) || 1, 0.5, 2.5),
             speedRampPreset: c.speedRampPreset,
             effect: c.effect,
+            transition: c.transition,
             zoomLevel: clamp(Number(c.zoomLevel) || 1, 1, 1.8),
             freezeFrame: Boolean(c.freezeFrame),
             cameraMode: c.cameraMode,
@@ -73,12 +74,24 @@ export function normalizeShortsCandidate(
 
   const captions = Array.isArray(raw.captions)
     ? raw.captions
-        .slice(0, 10)
+        .slice(0, 12)
         .map((cap) => ({
           timeOffset: clamp(Number(cap.timeOffset) || 0, 0, Math.max(0, totalDur - 0.5)),
           duration: clamp(Number(cap.duration) || 2.2, 0.6, 8),
           text: String(cap.text || "").trim().slice(0, 90),
           style: cap.style || "bold_pop",
+          customColor:
+            typeof cap.customColor === "string" && /^#[0-9a-fA-F]{6}$/.test(cap.customColor.trim())
+              ? cap.customColor.trim()
+              : undefined,
+          bgColor:
+            typeof cap.bgColor === "string" && /^#[0-9a-fA-F]{6}$/.test(cap.bgColor.trim())
+              ? cap.bgColor.trim()
+              : undefined,
+          scale: Number.isFinite(Number(cap.scale)) ? clamp(Number(cap.scale), 0.75, 1.5) : undefined,
+          fontFamily: typeof cap.fontFamily === "string" ? cap.fontFamily.trim().slice(0, 80) : undefined,
+          animIn: cap.animIn,
+          y: Number.isFinite(Number(cap.y)) ? clamp(Number(cap.y), 0.12, 0.88) : undefined,
         }))
         .filter((c) => c.text.length > 0)
     : [];
@@ -185,11 +198,11 @@ export function buildEditorStateFromShort(
     filter: "vibrant",
     effect: cut.effect ?? (i === 0 ? "punch_in" : "none"),
     effectIntensity: 0.85,
-    transition: i === 0 ? "cut" : "zoom",
-    transitionDuration: 0.25,
+    transition: i === 0 ? "cut" : cut.transition ?? (i % 2 === 0 ? "zoom_punch" : "flash_cut"),
+    transitionDuration: 0.28,
     zoomLevel: cut.zoomLevel ?? 1.08,
     freezeFrame: cut.freezeFrame,
-    cameraMode: cut.cameraMode ?? "pip",
+    camMode: cut.cameraMode ?? "gameplay_full",
     order: i,
   }));
 
@@ -203,9 +216,10 @@ export function buildEditorStateFromShort(
       style: "bold_pop",
       x: 0.5,
       y: 0.16,
-      scale: 1.08,
+      scale: 1.15,
       customColor: "#FBBF24",
-      animIn: "pop",
+      fontFamily: '"Lalezar", "Vazirmatn", sans-serif',
+      animIn: "elastic_pop",
       animOut: "fade",
     });
   }
@@ -217,9 +231,16 @@ export function buildEditorStateFromShort(
       text: cap.text,
       style: cap.style || "subtitle",
       x: 0.5,
-      y: 0.78,
-      scale: 1.0,
-      animIn: "slide_up",
+      y: cap.y ?? 0.78,
+      scale: cap.scale ?? 1.0,
+      customColor: cap.customColor,
+      bgColor: cap.bgColor,
+      fontFamily: cap.fontFamily
+        ? cap.fontFamily.includes("sans-serif") || cap.fontFamily.includes("serif")
+          ? cap.fontFamily
+          : `"${cap.fontFamily}", "Vazirmatn", sans-serif`
+        : undefined,
+      animIn: cap.animIn || "slide_up",
       animOut: "fade",
     });
   });
@@ -230,10 +251,10 @@ export function buildEditorStateFromShort(
     end: Number(Math.min(candidate.targetDuration, m.timeOffset + m.duration).toFixed(2)),
     memeId: m.memeId,
     caption: m.caption,
-    x: 0.5,
+    x: idx % 2 === 0 ? 0.74 : 0.26,
     y: 0.34,
     scale: 0.9,
-    animation: "pop",
+    animation: idx % 2 === 0 ? "bounce" : "pop",
   }));
 
   const sfxEvents: SfxEvent[] = candidate.sfx.map((s, idx) => ({
@@ -242,6 +263,15 @@ export function buildEditorStateFromShort(
     sfxId: s.sfxId,
     volume: s.volume ?? 0.75,
     label: s.label,
+  }));
+
+  const transitionClips = segments.slice(1).map((seg, idx) => ({
+    id: `sh_tr_${candidate.id}_${idx + 1}`,
+    trackId: "track-transition",
+    transition: seg.transition,
+    label: `انتقال شورت ${idx + 1}`,
+    start: Number(Math.max(0, seg.start - candidate.start - 0.2).toFixed(2)),
+    end: Number(Math.min(candidate.targetDuration, seg.start - candidate.start + 0.3).toFixed(2)),
   }));
 
   return {
@@ -254,7 +284,7 @@ export function buildEditorStateFromShort(
     videoOverlayClips: [],
     animatedOverlays: [],
     fxClips: [],
-    transitionClips: [],
+    transitionClips,
     aevfxClips: [],
   };
 }

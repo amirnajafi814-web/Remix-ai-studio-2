@@ -293,6 +293,17 @@ export type MemeId =
   | "en_gif_nope"
   | "en_gif_bruh_spin"
   | "en_gif_sheesh"
+  // 10 New Viral Shorts & Reels Reaction Memes
+  | "sh_fa_stop"
+  | "sh_fa_plot_twist"
+  | "sh_fa_secret"
+  | "sh_fa_legend"
+  | "sh_fa_mistake"
+  | "sh_en_hold_up"
+  | "sh_en_wait_what"
+  | "sh_en_boom_fact"
+  | "sh_en_real_talk"
+  | "sh_en_ratio"
   | "custom";
 
 export type OverlayAnimationId =
@@ -1304,6 +1315,7 @@ export interface ShortsClipCut {
   speed?: number;
   speedRampPreset?: SpeedRampPresetId;
   effect?: EffectId;
+  transition?: TransitionId;
   zoomLevel?: number;
   freezeFrame?: boolean;
   cameraMode?: CameraMode;
@@ -1314,6 +1326,12 @@ export interface ShortsOverlaySuggestion {
   duration: number;
   text: string;
   style?: TextStyleId;
+  customColor?: string;
+  bgColor?: string;
+  scale?: number;
+  fontFamily?: string;
+  animIn?: OverlayAnimationId;
+  y?: number;
 }
 
 export interface ShortsMemeSuggestion {

@@ -73,4 +73,30 @@ describe("deviceProfiles", () => {
     const warn = estimateRecommendedStorageNote(12 * 1024 * 1024 * 1024, "s24_ultra_8k");
     assert.equal(warn.status, "warn");
   });
+
+  it("covers all phone, tablet, laptop, and desktop platforms via universal presets", async () => {
+    const mod = await import("./deviceProfiles.ts");
+    assert.ok(mod.UNIVERSAL_PLATFORM_PRESETS.length >= 6);
+    assert.equal(
+      mod.detectUniversalPlatformPreset("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)").id,
+      "iphone_ipad"
+    );
+    assert.equal(
+      mod.detectUniversalPlatformPreset("Mozilla/5.0 (Linux; Android 13; SM-A145F)", 4, 4).id,
+      "android_budget"
+    );
+    assert.equal(
+      mod.detectUniversalPlatformPreset("Mozilla/5.0 (Linux; Android 14; Poco X6)", 8, 8).id,
+      "android_mid"
+    );
+    assert.equal(
+      mod.detectUniversalPlatformPreset("Mozilla/5.0 (Windows NT 10.0; Win64; x64)", 8, 4).id,
+      "laptop_std"
+    );
+    assert.equal(
+      mod.detectUniversalPlatformPreset("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)", 32, 12).id,
+      "desktop_pro"
+    );
+  });
 });
+

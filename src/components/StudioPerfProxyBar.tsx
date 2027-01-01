@@ -21,10 +21,13 @@ import type {
 } from "../types/editor";
 import {
   DEVICE_FAMILIES,
+  UNIVERSAL_PLATFORM_PRESETS,
+  detectUniversalPlatformPreset,
   getDeviceFamily,
   getProfileMeta,
   getProfilesForFamily,
   type DeviceFamilyId,
+  type UniversalPlatformPreset,
 } from "../utils/deviceProfiles";
 import { formatBytes } from "../utils/exportPlanner";
 import { getMemoryHealthSnapshot } from "../utils/multitrackOps";
@@ -70,28 +73,28 @@ const TIER_BUTTONS: TierButton[] = [
   {
     id: "weak",
     label: "ضعیف",
-    hint: "پیش‌نمایش ۵۰٪ · پروکسی 360p (کمترین لگ)",
+    hint: "گوشی اقتصادی · پیش‌نمایش ۵۰٪ · پروکسی 360p (کمترین لگ)",
     profile: "lite",
     matches: ["lite"],
   },
   {
     id: "mid",
     label: "متوسط",
-    hint: "پیش‌نمایش ۶۷٪ · پروکسی 480p (نوت ۱۴)",
+    hint: "گوشی میان‌رده · پیش‌نمایش ۶۷٪ · پروکسی 480p",
     profile: "balanced",
     matches: ["balanced", "s24_eco"],
   },
   {
     id: "good",
-    label: "مناسب",
-    hint: "پیش‌نمایش روان · پروکسی 720p / 1080p",
+    label: "لپ‌تاپ / مناسب",
+    hint: "لپ‌تاپ معمولی یا گوشی قوی · پروکسی 720p / 1080p",
     profile: "high",
     matches: ["high", "s24_balanced"],
   },
   {
     id: "strong",
-    label: "قوی",
-    hint: "وضوح ۱۰۰٪ · رندر 8K (S24 اولترا)",
+    label: "PC / قوی",
+    hint: "کامپیوتر حرفه‌ای یا پرچمدار · وضوح ۱۰۰٪ · رندر 4K/8K",
     profile: "s24_ultra_8k",
     matches: ["s24_ultra_8k"],
   },
@@ -289,10 +292,10 @@ export function StudioPerfProxyBar({
               <div className="flex items-center gap-1.5 sm:gap-2 w-full sm:w-auto min-w-0">
                 <span
                   className="inline-flex items-center gap-1 text-[10.5px] font-bold text-amber-200/85 whitespace-nowrap shrink-0"
-                  title="انتخاب قدرت گوشی و وضوح پیش‌نمایش"
+                  title="انتخاب قدرت گوشی، لپ‌تاپ یا کامپیوتر و وضوح پیش‌نمایش"
                 >
                   <Smartphone className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span>قدرت گوشی:</span>
+                  <span>دستگاه:</span>
                 </span>
 
                 <div
@@ -519,6 +522,75 @@ export function StudioPerfProxyBar({
                   >
                     اعمال پروکسی ({activeMeta.recommendedProxyResolution}) و خروجی ({activeMeta.defaultExportResolution.toUpperCase()})
                   </button>
+                </div>
+
+                {/* Universal cross-platform presets for ANY phone, tablet, laptop, or desktop PC */}
+                <div
+                  data-testid="universal-device-presets"
+                  className="pt-2.5 border-t border-amber-200/[0.1] space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] font-extrabold text-sky-200">
+                      سایر گوشی‌ها، تبلت، لپ‌تاپ و کامپیوتر
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="auto-detect-device-btn"
+                      onClick={() => {
+                        const nav = typeof navigator !== "undefined" ? navigator : null;
+                        const mem = (nav as (Navigator & { deviceMemory?: number }) | null)?.deviceMemory ?? null;
+                        const preset = detectUniversalPlatformPreset(
+                          nav?.userAgent || "",
+                          mem,
+                          nav?.hardwareConcurrency ?? null
+                        );
+                        onChangePerformanceProfile(preset.profile);
+                        onChangeProxySettings({
+                          enabled: true,
+                          resolution: preset.proxyResolution,
+                          quality: preset.proxyQuality,
+                        });
+                        onApplyDevicePreset(preset.profile);
+                      }}
+                      className="px-2 py-1 rounded-md bg-sky-500/18 hover:bg-sky-500/28 border border-sky-400/35 text-[10px] font-bold text-sky-200 cursor-pointer whitespace-nowrap"
+                    >
+                      تشخیص خودکار دستگاه من
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    {UNIVERSAL_PLATFORM_PRESETS.map((preset: UniversalPlatformPreset) => {
+                      const isActive =
+                        performanceProfile === preset.profile &&
+                        proxySettings.resolution === preset.proxyResolution;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          data-testid={`universal-preset-${preset.id}`}
+                          title={preset.tip}
+                          onClick={() => {
+                            onChangePerformanceProfile(preset.profile);
+                            onChangeProxySettings({
+                              enabled: true,
+                              resolution: preset.proxyResolution,
+                              quality: preset.proxyQuality,
+                            });
+                            onApplyDevicePreset(preset.profile);
+                          }}
+                          className={`p-1.5 rounded-lg border text-right cursor-pointer transition-colors ${
+                            isActive
+                              ? "bg-sky-500/18 border-sky-400/55 text-sky-100"
+                              : "bg-[#1A1310] border-white/[0.08] text-amber-100/75 hover:border-sky-400/35 hover:text-white"
+                          }`}
+                        >
+                          <div className="text-[10.5px] font-bold truncate">{preset.label}</div>
+                          <div className="text-[9px] text-amber-100/50 truncate mt-0.5">
+                            {preset.examples}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 

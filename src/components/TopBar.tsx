@@ -3,6 +3,7 @@ import {
   Database,
   Download,
   FolderPlus,
+  HelpCircle,
   LogOut,
   Save,
   ScanSearch,
@@ -12,7 +13,10 @@ import {
   UserCheck,
 } from "lucide-react";
 import type { AspectRatio } from "../types/editor";
+import { buildModeUrl, type AppRuntimeMode } from "../utils/appMode";
+import type { AppThemeId } from "../data/appThemes";
 import { PWAInstallButton } from "./PWAInstallButton";
+import { ThemePickerButton } from "./ThemePickerButton";
 
 interface TopBarProps {
   projectName: string;
@@ -24,6 +28,7 @@ interface TopBarProps {
   onUploadClick: () => void;
   onMultiUploadClick?: () => void;
   onClearVideo?: () => void;
+  onClearAllMedia?: () => void;
   onUseDemo: () => void;
   onSaveProject: () => void;
   onExitProject?: () => void;
@@ -31,6 +36,11 @@ interface TopBarProps {
   onOpenAccount: () => void;
   onExportClick: () => void;
   onOpenTadvinBin?: () => void;
+  onOpenGuide?: () => void;
+  hasGuideUpdate?: boolean;
+  runtimeMode?: AppRuntimeMode;
+  appThemeId?: AppThemeId;
+  onChangeAppTheme?: (id: AppThemeId) => void;
   styleLabel?: string;
   onOpenStylePicker?: () => void;
   savedNotice: boolean;
@@ -47,42 +57,50 @@ export function TopBar({
   onUploadClick,
   onMultiUploadClick,
   onClearVideo,
+  onClearAllMedia,
   onSaveProject,
   onExitProject,
   onOpenProjectManager,
   onOpenAccount,
   onExportClick,
   onOpenTadvinBin,
+  onOpenGuide,
+  hasGuideUpdate = false,
+  runtimeMode = "online",
+  appThemeId = "amber_espresso",
+  onChangeAppTheme,
   styleLabel,
   onOpenStylePicker,
   savedNotice,
   signedInLabel,
 }: TopBarProps) {
   return (
-    <header className="h-[48px] shrink-0 flex items-center justify-between gap-1.5 sm:gap-3 px-1.5 sm:px-2.5 bg-[#140F0D] border-b border-amber-200/[0.09] select-none">
+    <header className="h-[48px] shrink-0 flex items-center justify-between gap-1 sm:gap-2 px-1.5 sm:px-2.5 bg-[#140F0D] border-b border-amber-200/[0.09] select-none overflow-hidden">
       {/* Zone 1: Exit Current Project + Brand + Clean Project Controls */}
-      <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
+      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink">
         {onExitProject && (
           <button
             type="button"
             data-testid="exit-project-btn"
             onClick={onExitProject}
             title="ذخیره، بستن کامل و خروج از پروژه فعلی"
-            className="inline-flex items-center gap-1.5 h-8 px-2 sm:px-3 text-[11px] sm:text-xs font-bold text-amber-200 bg-amber-500/12 hover:bg-amber-500/22 border border-amber-400/30 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            aria-label="خروج از پروژه فعلی"
+            className="inline-flex items-center gap-1 h-8 px-2 sm:px-2.5 text-[11px] sm:text-xs font-bold text-amber-200 bg-amber-500/12 hover:bg-amber-500/22 border border-amber-400/30 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">خروج از پروژه فعلی</span>
+            <span className="hidden 2xl:inline">خروج از پروژه فعلی</span>
+            <span className="hidden sm:inline 2xl:hidden">خروج از پروژه</span>
             <span className="sm:hidden">خروج</span>
           </button>
         )}
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <img
             src="/icon.svg"
             alt="تدوینگر"
             className="w-6 h-6 rounded-md shadow-sm ring-1 ring-amber-300/25 shrink-0"
           />
-          <span className="hidden sm:inline text-[14px] sm:text-[15px] font-extrabold tracking-tight text-[#FBF4ED] whitespace-nowrap shrink-0">
+          <span className="hidden sm:inline text-[14px] font-extrabold tracking-tight text-[#FBF4ED] whitespace-nowrap shrink-0">
             تدوینگر
           </span>
         </div>
@@ -90,14 +108,14 @@ export function TopBar({
         <button
           type="button"
           onClick={onOpenProjectManager}
-          className="hidden md:inline-flex items-center gap-1.5 text-[12px] text-amber-100/60 hover:text-[#FBF4ED] transition-colors whitespace-nowrap shrink-0 cursor-pointer max-w-[180px]"
+          className="hidden xl:inline-flex items-center gap-1.5 text-[12px] text-amber-100/60 hover:text-[#FBF4ED] transition-colors whitespace-nowrap min-w-0 max-w-[130px] 2xl:max-w-[180px] cursor-pointer"
           title="مدیریت پروژه، حافظه و سطل زباله"
         >
           <Database className="w-3.5 h-3.5 shrink-0" />
           <span className="truncate">{projectName}</span>
         </button>
 
-        <span className="hidden xl:inline-flex items-center gap-1 text-[11px] font-mono-num text-amber-100/40 whitespace-nowrap shrink-0">
+        <span className="hidden 2xl:inline-flex items-center gap-1 text-[11px] font-mono-num text-amber-100/40 whitespace-nowrap shrink-0">
           <span className="text-amber-100/80">{keptDurationLabel}</span>
           <span>/</span>
           <span>{sourceDurationLabel}</span>
@@ -105,7 +123,7 @@ export function TopBar({
       </div>
 
       {/* Zone 2: Minimal Typography Actions (Desktop) */}
-      <nav className="hidden lg:flex items-center gap-3.5 text-[12px] font-medium text-amber-100/75 min-w-0">
+      <nav className="hidden lg:flex items-center gap-2 xl:gap-2.5 2xl:gap-3 text-[11.5px] font-medium text-amber-100/75 min-w-0 overflow-x-auto scrollbar-none px-1">
         {onOpenStylePicker && (
           <button
             type="button"
@@ -136,32 +154,81 @@ export function TopBar({
             type="button"
             data-testid="topbar-multi-upload-btn"
             onClick={onMultiUploadClick}
-            className="inline-flex items-center gap-1.5 text-amber-300 hover:text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             title="آپلود همزمان عکس، ویدیو، گیف و صدا با ذخیره در خزانه"
           >
             <FolderPlus className="w-3.5 h-3.5" />
-            افزودن چند فایل
+            <span className="hidden 2xl:inline">افزودن چند فایل</span>
+            <span className="2xl:hidden">چند فایل</span>
           </button>
         ) : (
           <button
             type="button"
             onClick={onUploadClick}
-            className="inline-flex items-center gap-1.5 hover:text-[#FBF4ED] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1 hover:text-[#FBF4ED] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5 text-amber-400" />
             {isDemoMode ? "آپلود ویدیو" : "تغییر ویدیو"}
           </button>
         )}
 
-        {!isDemoMode && onClearVideo && (
+        {runtimeMode === "offline" && (
+          <a
+            href={
+              typeof window !== "undefined"
+                ? buildModeUrl(`${window.location.origin}${window.location.pathname}`, "online")
+                : "/"
+            }
+            data-testid="topbar-offline-badge"
+            title="در نسخه بکاپ آفلاین هستید (هوش مصنوعی محلی فعال). برای رفتن به نسخه آنلاین کلیک کنید."
+            className="inline-flex items-center gap-1 h-7 px-2 rounded-md bg-amber-500/20 border border-amber-400/45 text-[10.5px] font-bold text-amber-200 whitespace-nowrap shrink-0"
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-300" />
+            <span>بکاپ آفلاین</span>
+          </a>
+        )}
+
+        {onOpenGuide && (
           <button
             type="button"
-            onClick={onClearVideo}
-            className="inline-flex items-center gap-1.5 text-rose-400 hover:text-rose-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            title="پاک کردن ویدیوی آپلودشده"
+            data-testid="topbar-guide-btn"
+            onClick={onOpenGuide}
+            className="relative inline-flex items-center gap-1 h-7 px-2 text-[11px] font-bold text-sky-200 bg-sky-500/12 hover:bg-sky-500/22 border border-sky-400/30 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="راهنمای دسته‌بندی شده و کجا دستور هوش مصنوعی بنویسم"
+          >
+            <HelpCircle className="w-3.5 h-3.5" />
+            <span>راهنما</span>
+            {hasGuideUpdate && (
+              <span
+                aria-label="آپدیت جدید راهنما"
+                className="w-2 h-2 rounded-full bg-amber-400"
+              />
+            )}
+          </button>
+        )}
+
+        {onChangeAppTheme && (
+          <ThemePickerButton
+            themeId={appThemeId}
+            onChangeTheme={onChangeAppTheme}
+            variant="topbar"
+            align="left"
+          />
+        )}
+
+        {(!isDemoMode || onClearAllMedia) && (onClearAllMedia || onClearVideo) && (
+          <button
+            type="button"
+            data-testid="topbar-clear-all-btn"
+            onClick={onClearAllMedia || onClearVideo}
+            className={`inline-flex items-center gap-1 text-rose-400 hover:text-rose-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              isDemoMode ? "hidden" : ""
+            }`}
+            title="پاک کردن کامل همه فایل‌های آپلودشده و بازگشت به فضای تمیز"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            پاک کردن ویدیو
+            <span className="hidden 2xl:inline">پاک کردن همه</span>
+            <span className="2xl:hidden">پاک کردن</span>
           </button>
         )}
 
@@ -186,25 +253,8 @@ export function TopBar({
         </button>
       </nav>
 
-      {/* Zone 3: Ratio + Mobile Actions + Warm Export CTA */}
-      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-        <div className="hidden md:flex items-center bg-[#211915] border border-amber-200/[0.08] rounded-md p-0.5">
-          {(["16:9", "9:16", "1:1"] as AspectRatio[]).map((r) => (
-            <button
-              key={r}
-              type="button"
-              onClick={() => onChangeAspectRatio(r)}
-              className={`px-2 py-0.5 text-[10px] font-mono-num rounded cursor-pointer transition-colors ${
-                aspectRatio === r
-                  ? "bg-amber-500/22 text-amber-200 font-semibold"
-                  : "text-amber-100/50 hover:text-[#FBF4ED]"
-              }`}
-            >
-              {r}
-            </button>
-          ))}
-        </div>
-
+      {/* Zone 3: Mobile Actions + Install + Warm Export CTA (aspect ratio lives in Studio preview bar) */}
+      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
         <div className="hidden md:flex">
           <PWAInstallButton showGuideWhenUnavailable />
         </div>
@@ -212,13 +262,44 @@ export function TopBar({
           <PWAInstallButton compact showGuideWhenUnavailable />
         </div>
 
+        {onChangeAppTheme && (
+          <div className="lg:hidden">
+            <ThemePickerButton
+              themeId={appThemeId}
+              onChangeTheme={onChangeAppTheme}
+              compact
+              variant="topbar"
+              align="left"
+            />
+          </div>
+        )}
+
+        {onOpenGuide && (
+          <button
+            type="button"
+            data-testid="mobile-guide-btn"
+            onClick={onOpenGuide}
+            aria-label="راهنما"
+            title="راهنمای دسته‌بندی شده"
+            className="relative lg:hidden inline-flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg text-sky-200 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 cursor-pointer"
+          >
+            <HelpCircle className="w-3.5 h-3.5" />
+            {hasGuideUpdate && (
+              <span
+                aria-label="آپدیت جدید راهنما"
+                className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-400"
+              />
+            )}
+          </button>
+        )}
+
         {onOpenTadvinBin && (
           <button
             type="button"
             onClick={onOpenTadvinBin}
             aria-label="تدوین‌بین"
             title="تدوین‌بین: تحلیل و کالبدشکافی"
-            className="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded-lg text-rose-200 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 cursor-pointer"
+            className="lg:hidden inline-flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg text-rose-200 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 cursor-pointer"
           >
             <ScanSearch className="w-3.5 h-3.5" />
           </button>
@@ -228,7 +309,7 @@ export function TopBar({
           type="button"
           onClick={onMultiUploadClick || onUploadClick}
           aria-label="آپلود چند فایل"
-          className="lg:hidden inline-flex items-center gap-1 h-8 px-2 text-[11px] font-medium text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+          className="lg:hidden inline-flex items-center justify-center gap-1 w-7 h-7 sm:w-auto sm:h-8 sm:px-2 text-[11px] font-medium text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
           title="افزودن همزمان ویدیو، عکس، گیف و صدا"
         >
           <FolderPlus className="w-3.5 h-3.5" />
@@ -239,7 +320,7 @@ export function TopBar({
           type="button"
           onClick={onOpenAccount}
           aria-label="حساب ابری"
-          className={`lg:hidden inline-flex items-center justify-center w-8 h-8 rounded-lg cursor-pointer ${
+          className={`lg:hidden inline-flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg cursor-pointer ${
             signedInLabel
               ? "text-emerald-300 bg-emerald-500/15"
               : "text-amber-100/75 bg-white/[0.06] hover:bg-white/[0.12]"
@@ -251,7 +332,7 @@ export function TopBar({
         <button
           type="button"
           onClick={onExportClick}
-          className="inline-flex items-center gap-1.5 h-8 px-3 sm:px-4 text-[12px] font-extrabold text-[#140D08] bg-gradient-to-l from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 rounded-lg shadow-[0_2px_12px_rgba(245,158,11,0.28)] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-1 h-8 px-2.5 sm:px-3.5 text-[11.5px] sm:text-[12px] font-extrabold text-[#140D08] bg-gradient-to-l from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 rounded-lg shadow-[0_2px_12px_rgba(245,158,11,0.28)] transition-all whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
           خروجی

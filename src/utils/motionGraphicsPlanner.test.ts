@@ -23,8 +23,8 @@ const BASE_OPTS = {
 };
 
 describe("motionGraphicsPlanner", () => {
-  it("defines 6 motion graphics style presets with Persian labels and default prompts", () => {
-    assert.equal(MOTION_GRAPHICS_STYLES.length, 6);
+  it("defines 9 motion graphics style presets with Persian labels and default prompts", () => {
+    assert.equal(MOTION_GRAPHICS_STYLES.length, 9);
     assert.equal(MOTION_GRAPHICS_STYLES[0].id, "random_auto");
     for (const s of MOTION_GRAPHICS_STYLES) {
       assert.ok(s.label.length > 0);

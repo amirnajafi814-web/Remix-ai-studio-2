@@ -14,6 +14,7 @@ import {
   OperationType,
   testConnection,
 } from "../lib/firebase";
+import { resolveAppRuntimeMode } from "../utils/appMode";
 
 export type AppUser = User;
 
@@ -67,13 +68,22 @@ export function useAuth(): AuthState {
   const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
-    void testConnection();
+    if (
+      typeof window !== "undefined" &&
+      resolveAppRuntimeMode(window.location.search) === "offline"
+    ) {
+      setAuthReady(true);
+      return;
+    }
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
       if (nextUser) {
-        void ensureUserProfile(nextUser).catch((e) => {
-          console.warn("User profile sync skipped:", e);
+        void testConnection().then((ok) => {
+          if (!ok) return;
+          void ensureUserProfile(nextUser).catch((e) => {
+            console.warn("User profile sync skipped:", e);
+          });
         });
       }
     });

@@ -198,10 +198,17 @@ export function sanitizeShortsList(
                 : "none",
             zoomLevel: round2(clampNum(c.zoomLevel, 1, 2.2, 1)),
             freezeFrame: Boolean(c.freezeFrame),
+            transition:
+              typeof c.transition === "string" && c.transition.trim()
+                ? c.transition.trim().slice(0, 32)
+                : undefined,
             cameraMode:
-              c.cameraMode === "facecam_zoom" || c.cameraMode === "pip"
+              c.cameraMode === "pip" ||
+              c.cameraMode === "pip_zoom" ||
+              c.cameraMode === "facecam_full" ||
+              c.cameraMode === "gameplay_full"
                 ? c.cameraMode
-                : "normal",
+                : "gameplay_full",
           };
         })
         .filter((x): x is NonNullable<typeof x> => x !== null)
@@ -216,10 +223,40 @@ export function sanitizeShortsList(
           if (!text) return null;
           const timeOffset = clampNum(cap.timeOffset, 0, Math.max(0, clipLen - 0.5), 0);
           const dur = clampNum(cap.duration, 0.6, Math.max(0.6, clipLen - timeOffset), 2.5);
+          const customColor =
+            typeof cap.customColor === "string" && /^#[0-9a-fA-F]{6}$/.test(cap.customColor.trim())
+              ? cap.customColor.trim()
+              : undefined;
+          const bgColor =
+            typeof cap.bgColor === "string" && /^#[0-9a-fA-F]{6}$/.test(cap.bgColor.trim())
+              ? cap.bgColor.trim()
+              : undefined;
           return {
             timeOffset: round2(timeOffset),
             duration: round2(dur),
             text,
+            style:
+              typeof cap.style === "string" && cap.style.trim()
+                ? cap.style.trim().slice(0, 32)
+                : undefined,
+            customColor,
+            bgColor,
+            scale:
+              Number.isFinite(Number(cap.scale))
+                ? round2(clampNum(cap.scale, 0.75, 1.5, 1.05))
+                : undefined,
+            fontFamily:
+              typeof cap.fontFamily === "string" && cap.fontFamily.trim()
+                ? cap.fontFamily.trim().slice(0, 80)
+                : undefined,
+            animIn:
+              typeof cap.animIn === "string" && cap.animIn.trim()
+                ? cap.animIn.trim().slice(0, 32)
+                : undefined,
+            y:
+              Number.isFinite(Number(cap.y))
+                ? round2(clampNum(cap.y, 0.12, 0.88, 0.78))
+                : undefined,
           };
         })
         .filter((x): x is NonNullable<typeof x> => x !== null)

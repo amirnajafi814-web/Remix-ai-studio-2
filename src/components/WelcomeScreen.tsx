@@ -12,6 +12,7 @@ import {
   Gamepad2,
   Gauge,
   HardDrive,
+  HelpCircle,
   Image as ImageIcon,
   Layers,
   Mic,
@@ -50,8 +51,10 @@ import {
 import type { StorageEstimateInfo } from "../utils/projectStorage";
 import { formatCompactClock } from "../utils/time";
 import type { SidebarTab, ToolSubTab } from "./LibrarySidebar";
+import type { AppThemeId } from "../data/appThemes";
 import { PWAInstallButton } from "./PWAInstallButton";
 import { PreUploadModal, type PreUploadChoice } from "./PreUploadModal";
+import { ThemePickerButton } from "./ThemePickerButton";
 
 export type HomeTab = "edit" | "projects" | "vault" | "trash";
 
@@ -68,6 +71,10 @@ interface WelcomeScreenProps {
   onStartEditing: (dontShowAgain: boolean) => void;
   onOpenEditorTool?: (tab: "segments" | SidebarTab, subTool?: ToolSubTab) => void;
   onOpenTadvinBin?: (tab?: "analyze" | "dissect" | "prompts") => void;
+  onOpenGuide?: () => void;
+  hasGuideUpdate?: boolean;
+  appThemeId?: AppThemeId;
+  onChangeAppTheme?: (id: AppThemeId) => void;
   onSignIn: () => void;
   onCreateProject: (opts: {
     name: string;
@@ -182,6 +189,10 @@ export function WelcomeScreen({
   onStartEditing,
   onOpenEditorTool,
   onOpenTadvinBin,
+  onOpenGuide,
+  hasGuideUpdate = false,
+  appThemeId = "amber_espresso",
+  onChangeAppTheme,
   onSignIn,
   onCreateProject,
   onCreateProjectWithFiles,
@@ -417,10 +428,10 @@ export function WelcomeScreen({
       <div className="flex-1 overflow-y-auto overflow-x-hidden pb-28 md:pb-8 bg-[#0E0B0A]">
         {/* Top Warm Atmospheric Gradient Hero fading smoothly into espresso obsidian */}
         <div
+          data-studio-hero="true"
           className="relative"
           style={{
-            background:
-              "radial-gradient(62% 85% at 14% 0%, rgba(234, 88, 12, 0.34), transparent 64%), radial-gradient(56% 80% at 88% 6%, rgba(190, 24, 93, 0.24), transparent 62%), radial-gradient(48% 58% at 50% 18%, rgba(245, 158, 11, 0.22), transparent 68%), linear-gradient(180deg, #2B1710 0%, #1F120E 42%, #130E0C 82%, #0E0B0A 100%)",
+            background: "var(--studio-hero-gradient)",
           }}
         >
           {/* Header Row */}
@@ -494,6 +505,33 @@ export function WelcomeScreen({
               >
                 <Search className="w-4 h-4" />
               </button>
+              {onChangeAppTheme && (
+                <ThemePickerButton
+                  themeId={appThemeId}
+                  onChangeTheme={onChangeAppTheme}
+                  variant="welcome"
+                  align="left"
+                />
+              )}
+              {onOpenGuide && (
+                <button
+                  type="button"
+                  data-testid="home-guide-btn"
+                  onClick={onOpenGuide}
+                  aria-label="راهنمای برنامه و تازه‌های آپدیت"
+                  title="راهنمای کامل و آشنایی با تمام بخش‌های برنامه"
+                  className="relative inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-full bg-sky-500/18 hover:bg-sky-500/28 border border-sky-400/40 backdrop-blur-md text-xs font-bold text-sky-100 whitespace-nowrap cursor-pointer transition-colors"
+                >
+                  <HelpCircle className="w-4 h-4 text-sky-300 shrink-0" />
+                  <span className="hidden sm:inline">راهنما</span>
+                  {hasGuideUpdate && (
+                    <span
+                      aria-label="آپدیت جدید راهنما"
+                      className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-[#1F120E]"
+                    />
+                  )}
+                </button>
+              )}
               <PWAInstallButton compact showGuideWhenUnavailable variant="glass" />
               <button
                 type="button"
@@ -530,16 +568,34 @@ export function WelcomeScreen({
                 </button>
               </div>
 
-              {activeProjectId && (
-                <button
-                  type="button"
-                  onClick={() => onStartEditing(false)}
-                  className="hidden sm:inline-flex items-center gap-2 h-9 px-4 rounded-full bg-[#241A15] hover:bg-[#31231C] border border-amber-300/30 text-[#FBF4ED] text-xs font-bold shadow-sm cursor-pointer transition-all"
-                >
-                  <Play className="w-3.5 h-3.5 fill-current text-amber-400" />
-                  <span>ادامه استودیو</span>
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {onOpenGuide && (
+                  <button
+                    type="button"
+                    data-testid="home-hero-guide-btn"
+                    onClick={onOpenGuide}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-sky-100 text-[11px] sm:text-xs font-bold cursor-pointer transition-colors whitespace-nowrap"
+                  >
+                    <HelpCircle className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                    <span>آشنایی با برنامه</span>
+                    {hasGuideUpdate && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-[#140D08] text-[9px] font-black leading-none">
+                        جدید
+                      </span>
+                    )}
+                  </button>
+                )}
+                {activeProjectId && (
+                  <button
+                    type="button"
+                    onClick={() => onStartEditing(false)}
+                    className="hidden sm:inline-flex items-center gap-2 h-9 px-4 rounded-full bg-[#241A15] hover:bg-[#31231C] border border-amber-300/30 text-[#FBF4ED] text-xs font-bold shadow-sm cursor-pointer transition-all"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current text-amber-400" />
+                    <span>ادامه استودیو</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Dual Warm Glassmorphic Action Cards */}

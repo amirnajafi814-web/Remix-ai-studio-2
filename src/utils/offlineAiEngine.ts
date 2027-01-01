@@ -652,18 +652,44 @@ export function buildOfflineShortsCandidates(params: {
   minDur: number;
   maxDur: number;
   segments: VideoSegment[];
+  topic?: string;
+  description?: string;
 }): ShortsCandidate[] {
   const safeDur = Math.max(5, params.duration || 60);
-  const targetCount = clamp(Math.round(params.count || 3), 1, 4);
+  const targetCount = clamp(Math.round(params.count || 3), 1, 6);
   const kept = params.segments.filter((s) => s.keep);
   const pool = kept.length > 0 ? kept : params.segments;
   const clipLen = clamp(Math.min(params.maxDur || 25, Math.max(params.minDur || 8, safeDur / targetCount)), 4, safeDur);
+  const topicText = params.topic?.trim();
 
   const labels = [
-    { title: "شروع سریع و جذاب", hook: "این لحظه رو حتماً تا آخر ببین!", style: "exciting" as const },
-    { title: "بخش اوج ویدیو", hook: "بهترین بخش ویدیو دقیقاً اینجاست", style: "fast_viral" as const },
-    { title: "جمع‌بندی کوتاه و تمیز", hook: "خلاصه کل ماجرا در چند ثانیه", style: "dialogue" as const },
-    { title: "نگاه نزدیک به لحظه خاص", hook: "این جزئیات رو نباید از دست داد", style: "reaction" as const },
+    { title: "شروع سریع و قلاب شوک", hook: topicText ? `${topicText} — این اشتباه رو نکن!` : "این لحظه رو حتماً تا آخر ببین!", style: "fast_viral" as const },
+    { title: "بخش اوج و واکنش", hook: topicText ? `راز اصلی ${topicText}!` : "بهترین بخش ویدیو دقیقاً اینجاست", style: "exciting" as const },
+    { title: "مقایسه و نکته طلایی", hook: topicText ? `حقیقت پشت ${topicText}` : "این جزئیات رو نباید از دست داد", style: "twist" as const },
+    { title: "لحظه خنده‌دار و میم", hook: "انتظار همچین اتفاقی رو نداشتم!", style: "funny" as const },
+    { title: "دیالوگ طلایی کوتاه", hook: "یه جمله که همه‌چی رو عوض کرد", style: "dialogue" as const },
+    { title: "جمع‌بندی وایرال", hook: "خلاصه کل ماجرا در چند ثانیه", style: "reaction" as const },
+  ];
+
+  const memePairs: Array<[ShortsCandidate["memes"][number]["memeId"], string, ShortsCandidate["sfx"][number]["sfxId"], string]> = [
+    ["sh_fa_stop", "صبر کن رد نکن!", "record_scratch", "ترمز شروع"],
+    ["sh_fa_plot_twist", "پیچش عجیب!", "dramatic_hit", "هیت پیچش"],
+    ["sh_fa_secret", "راز اصلی اینجاست", "mp3_suspence", "تعلیق راز"],
+    ["sh_en_wait_what", "WAIT WHAT?!", "mp3_wow", "واو شوک"],
+    ["sh_en_boom_fact", "FACT DROP!", "bass_drop", "بیس فکت"],
+    ["sh_fa_mistake", "اشتباه رایج!", "sad_fail_buzz", "بوق خطا"],
+    ["sh_en_hold_up", "HOLD UP!", "voice_huh_question", "هان؟!"],
+    ["sh_fa_legend", "سطح افسانه‌ای!", "victory_fanfare", "شیپور برد"],
+    ["ir_tea_drama", "وسط چایی شوکه شدم!", "gasp_shock", "شوک"],
+    ["en_gif_mindblown", "MIND BLOWN!", "cinematic_impact", "ضربه سینمایی"],
+  ];
+
+  const transitionPool: TransitionId[] = ["zoom_punch", "flash_cut", "neon_sweep", "bokeh_fade", "slash_reveal", "whip_left"];
+  const captionPalette: Array<{ style: TextStyleId; color: string; font: string; scale: number; animIn: TextOverlay["animIn"]; y: number }> = [
+    { style: "bold_pop", color: "#FBBF24", font: "Lalezar", scale: 1.22, animIn: "elastic_pop", y: 0.2 },
+    { style: "neon_glow", color: "#22D3EE", font: "Readex Pro", scale: 1.08, animIn: "glitch_flash", y: 0.74 },
+    { style: "gradient_pop", color: "#FB7185", font: "Sahel", scale: 1.12, animIn: "whip_zoom", y: 0.78 },
+    { style: "glass_card", color: "#F8FAFC", font: "Vazirmatn", scale: 1.0, animIn: "typewriter", y: 0.8 },
   ];
 
   return Array.from({ length: targetCount }).map((_, idx) => {
@@ -672,47 +698,116 @@ export function buildOfflineShortsCandidates(params: {
       ? round2(clamp(seg.start, 0, Math.max(0, safeDur - 4)))
       : round2(clamp((idx * safeDur) / targetCount, 0, Math.max(0, safeDur - 4)));
     const end = round2(clamp(start + clipLen, start + Math.min(4, safeDur), safeDur));
+    const span = Math.max(3, end - start);
     const meta = labels[idx % labels.length];
+    const mid = round2(start + span * 0.48);
+
+    const pickA = memePairs[idx % memePairs.length];
+    const pickB = memePairs[(idx + 3) % memePairs.length];
+    const trA = transitionPool[idx % transitionPool.length];
+    const trB = transitionPool[(idx + 2) % transitionPool.length];
+    const capStyle1 = captionPalette[idx % captionPalette.length];
+    const capStyle2 = captionPalette[(idx + 1) % captionPalette.length];
+    const capStyle3 = captionPalette[(idx + 2) % captionPalette.length];
+
     return {
       id: uid("off-short", idx),
-      title: seg?.label ? `${meta.title} — ${seg.label}` : meta.title,
+      title: topicText ? `${topicText.slice(0, 26)} — ${meta.title}` : seg?.label ? `${meta.title} — ${seg.label}` : meta.title,
       hookLine: meta.hook,
       style: meta.style,
-      reason: "پیشنهاد هوشمند آفلاین بر اساس چیدمان و طول پلان‌های تایم‌لاین",
+      reason: params.description?.trim()
+        ? `طراحی‌شده بر اساس توضیح شما با میم، صداگذاری و ترنزیشن هماهنگ`
+        : "پیشنهاد هوشمند با میم‌های جدید، افکت صوتی، ترنزیشن و تیترهای رنگی متنوع",
       start,
       end,
-      targetDuration: round2(end - start),
+      targetDuration: round2(span),
       cropFocusX: 0.5,
       cropFocusY: 0.45,
-      musicMood: "مناسب ریلز و شورتز",
-      estimatedScore: clamp(82 - idx * 4, 65, 90),
+      musicMood: idx % 2 === 0 ? "پرانرژی و وایرال" : "دراماتیک و کنجکاوکننده",
+      estimatedScore: clamp(86 - idx * 3, 70, 92),
       status: "pending" as const,
       cuts: [
         {
           start,
-          end,
-          label: meta.title,
-          speed: 1.05,
-          effect: idx % 2 === 0 ? "cinematic_zoom" : "punch_in",
+          end: mid,
+          label: "قلاب شروع",
+          speed: 1.06,
+          effect: idx % 2 === 0 ? "punch_in" : "cinematic_zoom",
+          transition: "cut",
           zoomLevel: 1.12,
           freezeFrame: false,
           cameraMode: "gameplay_full",
         },
+        {
+          start: mid,
+          end,
+          label: "بخش اوج و پایان",
+          speed: 1.02,
+          effect: "zoom_in",
+          transition: trA,
+          zoomLevel: 1.18,
+          freezeFrame: false,
+          cameraMode: idx % 2 === 0 ? "pip_zoom" : "gameplay_full",
+        },
       ],
       captions: [
         {
-          timeOffset: 0.2,
-          duration: round2(Math.min(3, Math.max(1, end - start - 0.3))),
-          text: meta.hook,
+          timeOffset: 0.15,
+          duration: round2(Math.min(2.8, span * 0.35)),
+          text: meta.hook.slice(0, 48),
+          style: capStyle1.style,
+          customColor: capStyle1.color,
+          fontFamily: capStyle1.font,
+          scale: capStyle1.scale,
+          animIn: capStyle1.animIn,
+          y: capStyle1.y,
+        },
+        {
+          timeOffset: round2(span * 0.38),
+          duration: round2(Math.min(2.8, span * 0.32)),
+          text: params.description?.trim().slice(0, 42) || "نکته اصلی دقیقاً همینه!",
+          style: capStyle2.style,
+          customColor: capStyle2.color,
+          fontFamily: capStyle2.font,
+          scale: capStyle2.scale,
+          animIn: capStyle2.animIn,
+          y: capStyle2.y,
+        },
+        {
+          timeOffset: round2(Math.max(0.5, span * 0.72)),
+          duration: round2(Math.min(2.4, span * 0.28)),
+          text: "اگه مفید بود سیو و ارسال کن!",
+          style: capStyle3.style,
+          customColor: capStyle3.color,
+          fontFamily: capStyle3.font,
+          scale: capStyle3.scale,
+          animIn: capStyle3.animIn,
+          y: capStyle3.y,
         },
       ],
-      memes: [],
-      sfx: [
+      memes: [
         {
-          timeOffset: 0.1,
-          sfxId: "whoosh",
-          label: "ووش ورود",
+          timeOffset: round2(Math.min(span * 0.26, Math.max(0.8, span - 2.2))),
+          duration: 1.9,
+          memeId: pickA[0],
+          caption: pickA[1],
         },
+        ...(span >= 7
+          ? [
+              {
+                timeOffset: round2(Math.min(span * 0.62, Math.max(1.5, span - 2))),
+                duration: 1.8,
+                memeId: pickB[0],
+                caption: pickB[1],
+              },
+            ]
+          : []),
+      ],
+      sfx: [
+        { timeOffset: 0.08, sfxId: "whoosh", label: "ووش ورود", volume: 0.76 },
+        { timeOffset: round2(span * 0.26), sfxId: pickA[2], label: pickA[3], volume: 0.72 },
+        { timeOffset: round2(span * 0.5), sfxId: trB === "flash_cut" ? "camera_zoom" : "pop", label: "پاپ کات", volume: 0.68 },
+        { timeOffset: round2(Math.max(0.4, span - 1.6)), sfxId: "levelup", label: "پایان جذاب", volume: 0.65 },
       ],
     };
   });

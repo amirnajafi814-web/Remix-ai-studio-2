@@ -2,35 +2,38 @@ import {createRoot} from 'react-dom/client';
 import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
 import {ErrorBoundary} from './components/ErrorBoundary.tsx';
+import {loadSavedAppTheme, saveAndApplyAppTheme} from './data/appThemes.ts';
 import './index.css';
 
-// Automatically recover once if a cached index.html references an old deploy's JS chunk
+// Apply the user's selected color theme synchronously before first paint (zero flash)
+if (typeof document !== 'undefined') {
+  saveAndApplyAppTheme(loadSavedAppTheme());
+}
+
+// Automatically recover if a cached index.html references an old deploy's JS chunk
 if (typeof window !== 'undefined') {
   const recoverFromStaleChunk = () => {
     try {
-      const key = 'tadvingar_chunk_reload';
-      if (window.sessionStorage.getItem(key)) return;
-      window.sessionStorage.setItem(key, '1');
+      const key = 'tadvingar_chunk_reload_at';
+      const last = Number(window.sessionStorage.getItem(key) || '0');
+      if (Number.isFinite(last) && Date.now() - last < 30_000) return;
+      window.sessionStorage.setItem(key, String(Date.now()));
     } catch {
       return;
     }
-    const clearAndReload = async () => {
-      try {
-        if ('serviceWorker' in navigator) {
-          const regs = await navigator.serviceWorker.getRegistrations();
-          await Promise.all(regs.map((r) => r.unregister()));
-        }
-        if ('caches' in window) {
-          const keys = await caches.keys();
-          await Promise.all(keys.map((k) => caches.delete(k)));
-        }
-      } catch {
-        // ignore cleanup failures
-      }
-      window.location.reload();
-    };
-    void clearAndReload();
+    void import('./utils/cacheRecovery.ts').then(({clearAppCachesAndReload}) =>
+      clearAppCachesAndReload({preserveFontsAndSfx: true})
+    );
   };
+
+  // Clear retry lock after healthy mount so future deploys always recover cleanly
+  window.setTimeout(() => {
+    try {
+      window.sessionStorage.removeItem('tadvingar_chunk_reload_at');
+    } catch {
+      // ignore
+    }
+  }, 5000);
 
   window.addEventListener('vite:preloadError', (event) => {
     event.preventDefault();
@@ -84,14 +87,24 @@ if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
           if (!registration) return;
           const checkForUpdate = () => {
             if (navigator.onLine) {
-              void registration.update().catch(() => {});
+              void registration
+                .update()
+                .then(() => {
+                  try {
+                    window.localStorage.setItem('tadvingar_offline_synced_at', String(Date.now()));
+                  } catch {
+                    // ignore quota errors
+                  }
+                })
+                .catch(() => {});
             }
           };
-          // Check immediately, when returning to the app, when coming back online, and every 5 min
+          // Check immediately, on focus, visibility change, reconnect, and every 5 min
           checkForUpdate();
           document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') checkForUpdate();
           });
+          window.addEventListener('focus', checkForUpdate);
           window.addEventListener('online', checkForUpdate);
           window.setInterval(checkForUpdate, 5 * 60 * 1000);
         },

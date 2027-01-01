@@ -52,6 +52,20 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+          shortcuts: [
+            {
+              name: 'تدوینگر آنلاین',
+              short_name: 'آنلاین',
+              description: 'نسخه اصلی با هوش مصنوعی ابری کامل',
+              url: '/',
+            },
+            {
+              name: 'تدوینگر آفلاین (بکاپ)',
+              short_name: 'آفلاین',
+              description: 'نسخه اضطراری بدون اینترنت با هوش مصنوعی محلی',
+              url: '/?mode=offline',
+            },
+          ],
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff,woff2}'],
@@ -62,6 +76,10 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [/^\/api\//, /\/assets\/aistudio\//, /\/fonts\//],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [
+            {
+              urlPattern: ({ url }) => url.pathname.startsWith('/api/'),
+              handler: 'NetworkOnly',
+            },
             {
               urlPattern: ({ request }) => request.mode === 'navigate',
               handler: 'NetworkFirst',
@@ -182,6 +200,27 @@ export default defineConfig(() => {
       dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(__dirname, '.'),
+      },
+    },
+    build: {
+      target: 'es2020',
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules')) {
+              if (id.includes('react-dom') || id.includes('/react/') || id.includes('scheduler')) {
+                return 'vendor-react';
+              }
+              if (id.includes('lucide-react')) {
+                return 'vendor-icons';
+              }
+              if (id.includes('firebase')) {
+                return 'vendor-firebase';
+              }
+            }
+            return undefined;
+          },
+        },
       },
     },
     server: {

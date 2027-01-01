@@ -12,6 +12,7 @@ import {
   Scissors,
   Sparkles,
   Square,
+  Upload,
   X,
 } from "lucide-react";
 import type {
@@ -55,6 +56,41 @@ const CROP_PRESETS: Array<{ id: CropFocusPreset; label: string; x: number; y: nu
   { id: "left", label: "چپ", x: 0.32, y: 0.45 },
 ];
 
+type HookStrategyId = "pattern_interrupt" | "open_loop" | "contrast_shock" | "number_result" | "story_twist";
+
+const HOOK_STRATEGIES: Array<{ id: HookStrategyId; label: string; hint: string; opener: string }> = [
+  {
+    id: "pattern_interrupt",
+    label: "توقف‌دهنده ۳ ثانیه",
+    hint: "شروع سریع و غیرمنتظره قبل از رد کردن ویدیو",
+    opener: "این اشتباه رو همین الان قطع کن!",
+  },
+  {
+    id: "open_loop",
+    label: "حلقه باز کنجکاوی",
+    hint: "طرح یک راز که جوابش در پایان مشخص می‌شود",
+    opener: "تا آخر ببین چه اتفاق عجیبی افتاد...",
+  },
+  {
+    id: "contrast_shock",
+    label: "تضاد و شوک",
+    hint: "مقایسه دو نتیجه کاملاً برعکس برای میخکوب کردن",
+    opener: "فکر می‌کردم خراب میشه، ولی نتیجه باورنکردنی شد!",
+  },
+  {
+    id: "number_result",
+    label: "عدد و نتیجه سریع",
+    hint: "وعده شفاف با زمان یا عدد دقیق",
+    opener: "۳ نکته طلایی که همه نادیده می‌گیرند:",
+  },
+  {
+    id: "story_twist",
+    label: "داستان و تعلیق",
+    hint: "روایت کوتاه با یک چرخش غافلگیرکننده در اوج",
+    opener: "هیچ‌کس فکر نمی‌کرد ثانیه آخر اینطوری بشه...",
+  },
+];
+
 interface AiShortsPanelProps {
   duration: number;
   channelMode: ChannelModeId;
@@ -67,6 +103,7 @@ interface AiShortsPanelProps {
   onPreviewRange: (start: number, end: number) => void;
   onTransferShortToTimeline: (candidate: ShortsCandidate) => void;
   onExportShort: (candidate: ShortsCandidate) => void;
+  onUploadVideoFile?: () => void;
   captureKeyframes?: () => Promise<Array<{ time: number; dataUrl: string }>>;
 }
 
@@ -82,6 +119,7 @@ export function AiShortsPanel({
   onPreviewRange,
   onTransferShortToTimeline,
   onExportShort,
+  onUploadVideoFile,
   captureKeyframes,
 }: AiShortsPanelProps) {
   const savedDraft = loadWorkspaceDraft().shorts;
@@ -105,6 +143,8 @@ export function AiShortsPanel({
     if (c === "center" || c === "top_face" || c === "left" || c === "right") return c;
     return "center";
   });
+  const [ideaTopic, setIdeaTopic] = useState("");
+  const [hookStrategy, setHookStrategy] = useState<HookStrategyId>("pattern_interrupt");
   const [autoLoop, setAutoLoop] = useState<boolean>(() => savedDraft?.autoLoop ?? true);
   const [includeCta, setIncludeCta] = useState<boolean>(() => savedDraft?.includeCta ?? true);
   const [customPrompt, setCustomPrompt] = useState(() => savedDraft?.customPrompt || "");
@@ -156,6 +196,8 @@ export function AiShortsPanel({
     };
   };
 
+  const activeHookMeta = HOOK_STRATEGIES.find((h) => h.id === hookStrategy) || HOOK_STRATEGIES[0];
+
   const handleGenerate = async () => {
     if (abortRef.current) abortRef.current.abort();
     const ctrl = new AbortController();
@@ -167,6 +209,8 @@ export function AiShortsPanel({
     try {
       const keyframes = captureKeyframes ? await captureKeyframes().catch(() => []) : [];
       const enrichedPrompt = [
+        ideaTopic.trim() ? `ایده و موضوع اصلی شورت: ${ideaTopic.trim()}.` : "",
+        `تکنیک قلاب ۳ ثانیه اول: ${activeHookMeta.label} (${activeHookMeta.hint}).`,
         customPrompt.trim(),
         `پلتفرم هدف: ${activePlatformMeta.label}.`,
         autoLoop ? "پایان شورت طوری بسته شود که با شروعش لوپ جذاب بسازد." : "",
@@ -228,10 +272,22 @@ export function AiShortsPanel({
           minDur,
           maxDur,
           segments,
-        }).map(applyEnhancementsToCandidate);
+        }).map((cand, idx) =>
+          applyEnhancementsToCandidate({
+            ...cand,
+            title: ideaTopic.trim()
+              ? `${ideaTopic.trim().slice(0, 26)} #${idx + 1}`
+              : cand.title,
+            hookLine:
+              injectedHookText?.trim() ||
+              (ideaTopic.trim()
+                ? `${activeHookMeta.opener} (${ideaTopic.trim().slice(0, 28)})`
+                : activeHookMeta.opener),
+          })
+        );
         onCandidatesChange(offlineList);
         setSummary(
-          `${offlineList.length} ایده شورت با موتور هوشمند محلی (${activePlatformMeta.label}) آماده شد.`
+          `${offlineList.length} ایده شورت با قلاب «${activeHookMeta.label}» برای ${activePlatformMeta.label} آماده شد.`
         );
         setExpandedId(offlineList[0]?.id ?? null);
         setError(null);
@@ -316,6 +372,51 @@ export function AiShortsPanel({
 
       {/* Generator Settings */}
       <div className="p-3 rounded-xl bg-[#141822] border border-white/[0.07] space-y-3">
+        {/* Direct Video Upload + Idea + Viral Hook Formula */}
+        <div className="space-y-2 pb-2.5 border-b border-white/[0.07]">
+          {onUploadVideoFile && (
+            <button
+              type="button"
+              data-testid="shorts-upload-video-btn"
+              onClick={onUploadVideoFile}
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-[11px] font-bold text-amber-200 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>آپلود مستقیم فایل ویدیو برای ساخت شورتز</span>
+            </button>
+          )}
+          <label className="block space-y-1">
+            <span className="block text-[10px] font-semibold text-amber-200/85">
+              ایده یا موضوع شورت (اختیاری)
+            </span>
+            <input
+              type="text"
+              data-testid="shorts-idea-input"
+              value={ideaTopic}
+              onChange={(e) => setIdeaTopic(e.target.value)}
+              placeholder="مثلاً: ۳ ترفند ادیت موبایل، واکنش شوک به گل دقیقه ۹۰..."
+              className="w-full px-2.5 py-1.5 rounded-lg bg-[#0F1219] border border-white/[0.1] text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400/60"
+            />
+          </label>
+          <div className="space-y-1">
+            <span className="block text-[10px] font-semibold text-rose-200/85">
+              فرمول قلاب جذب مخاطب (۳ ثانیه اول)
+            </span>
+            <select
+              data-testid="shorts-hook-strategy"
+              value={hookStrategy}
+              onChange={(e) => setHookStrategy(e.target.value as HookStrategyId)}
+              className="w-full px-2 py-1.5 rounded-lg bg-[#0F1219] border border-rose-400/30 text-[11px] text-slate-100"
+            >
+              {HOOK_STRATEGIES.map((hs) => (
+                <option key={hs.id} value={hs.id}>
+                  {hs.label} — {hs.hint}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
         {/* Platform Selector */}
         <div className="space-y-1">
           <span className="block text-[10px] font-semibold text-amber-200/80">پلتفرم مقصد</span>

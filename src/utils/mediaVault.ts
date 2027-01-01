@@ -153,13 +153,19 @@ export async function saveFileToVault(file: File): Promise<VaultMediaItem | null
   let thumbnailDataUrl: string | null = null;
 
   if (kind === "image" || kind === "gif") {
-    thumbnailDataUrl = await generateImageThumbnail(file);
+    if (file.size <= 40 * 1024 * 1024) {
+      thumbnailDataUrl = await generateImageThumbnail(file);
+    }
   } else if (kind === "video") {
-    const probed = await probeVideoMetaAndThumb(file);
-    durationSec = probed.durationSec;
-    thumbnailDataUrl = probed.thumbnailDataUrl;
+    if (file.size <= 250 * 1024 * 1024) {
+      const probed = await probeVideoMetaAndThumb(file);
+      durationSec = probed.durationSec;
+      thumbnailDataUrl = probed.thumbnailDataUrl;
+    }
   } else if (kind === "audio") {
-    durationSec = await probeAudioDuration(file);
+    if (file.size <= 150 * 1024 * 1024) {
+      durationSec = await probeAudioDuration(file);
+    }
   }
 
   const refKind =
@@ -171,9 +177,9 @@ export async function saveFileToVault(file: File): Promise<VaultMediaItem | null
       ? "vault_gif"
       : "vault_image";
 
-  // Stream into OPFS first so mobile RAM stays flat even for long files
+  // Stream into OPFS only for reasonably sized files (<= 400MB) so multi-GB phone uploads never freeze or run out of storage
   let opfsKey: string | undefined;
-  if (file.size <= 2 * 1024 * 1024 * 1024) {
+  if (file.size <= 400 * 1024 * 1024) {
     const opfsRef = await saveMediaToOpfs(file, {
       id,
       kind: refKind,

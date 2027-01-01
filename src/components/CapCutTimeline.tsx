@@ -15,6 +15,7 @@ import {
   Scissors,
   Smile,
   Sparkles,
+  Subtitles,
   Trash2,
   Type,
   Unlock,
@@ -23,6 +24,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { TimelineSubtitleEditor } from "./TimelineSubtitleEditor";
 import {
   ANIMATED_OVERLAY_PRESETS,
   EFFECT_PRESETS,
@@ -98,6 +100,8 @@ export interface CapCutTimelineProps {
   onClearTrack?: (trackKind: TimelineTrackKind) => void;
   onToggleSkipDeleted: () => void;
   onRestoreAllSegments: () => void;
+  onClearAllSegments?: () => void;
+  onRotateDemoBackdrop?: () => void;
   onUploadMainVideo: () => void;
   onClearMainVideo?: () => void;
   onUpdateTrack: (trackId: string, patch: Partial<TimelineTrackConfig>) => void;
@@ -125,6 +129,9 @@ export interface CapCutTimelineProps {
   onUpdateTransitionClip: (id: string, patch: Partial<TransitionClip>) => void;
   onUpdateMemeEvent: (id: string, patch: Partial<MemeEvent>) => void;
   onUpdateTextOverlay: (id: string, patch: Partial<TextOverlay>) => void;
+  onAddTextOverlay?: (overlay: TextOverlay) => void;
+  onDeleteTextOverlay?: (id: string) => void;
+  onOpenAutoSubtitles?: () => void;
   onUpdateSfxEvent?: (id: string, patch: Partial<SfxEvent>) => void;
   noiseReduction?: number;
   onNoiseReductionChange?: (value: number) => void;
@@ -207,6 +214,8 @@ export function CapCutTimeline({
   onClearTrack,
   onToggleSkipDeleted,
   onRestoreAllSegments,
+  onClearAllSegments,
+  onRotateDemoBackdrop,
   onUploadMainVideo,
   onClearMainVideo,
   onUpdateTrack,
@@ -229,6 +238,9 @@ export function CapCutTimeline({
   onUpdateTransitionClip,
   onUpdateMemeEvent,
   onUpdateTextOverlay,
+  onAddTextOverlay,
+  onDeleteTextOverlay,
+  onOpenAutoSubtitles,
   onUpdateSfxEvent,
   noiseReduction = 0,
   onNoiseReductionChange,
@@ -247,6 +259,8 @@ export function CapCutTimeline({
   const [showAllTracks, setShowAllTracks] = useState(false);
   const [showNoisePanel, setShowNoisePanel] = useState(false);
   const [showHeightPanel, setShowHeightPanel] = useState(false);
+  const [showSubEditor, setShowSubEditor] = useState(false);
+  const [confirmClearAllSegments, setConfirmClearAllSegments] = useState(false);
   const [justAddedId, setJustAddedId] = useState<string | null>(null);
   const justAddedTimerRef = useRef<number | null>(null);
   const [headerWidth, setHeaderWidth] = useState<number>(() => {
@@ -400,6 +414,31 @@ export function CapCutTimeline({
   const clampedZoom = Math.max(0.02, Math.min(6, zoom));
   const pxPerSecond = 26 * clampedZoom;
   const totalWidth = Math.max(560, Math.ceil(safeDuration * pxPerSecond));
+  const [followPlayhead, setFollowPlayhead] = useState(true);
+  const lastAutoScrollTimeRef = useRef<number>(-1);
+
+  // Phase 4: Keep all timeline layers gliding smoothly alongside the playhead (auto-follow)
+  useEffect(() => {
+    if (!followPlayhead || dragRef.current) return;
+    const scrollEl = scrollAreaRef.current;
+    if (!scrollEl) return;
+    if (Math.abs(currentTime - lastAutoScrollTimeRef.current) < 0.04) return;
+    lastAutoScrollTimeRef.current = currentTime;
+
+    const usableW = Math.max(120, scrollEl.clientWidth - headerWidth);
+    const playheadX = (currentTime / safeDuration) * totalWidth;
+    const maxScroll = Math.max(0, totalWidth - usableW);
+    if (maxScroll <= 4) return;
+
+    const currentScroll = scrollEl.scrollLeft;
+    // Keep playhead comfortably inside [18%, 72%] of visible track window so tracks glide naturally
+    if (playheadX < currentScroll + usableW * 0.14 || playheadX > currentScroll + usableW * 0.72) {
+      const targetLeft = Math.max(0, Math.min(maxScroll, playheadX - usableW * 0.35));
+      if (Math.abs(targetLeft - currentScroll) > 6) {
+        scrollEl.scrollTo({ left: targetLeft, behavior: "auto" });
+      }
+    }
+  }, [currentTime, followPlayhead, headerWidth, safeDuration, totalWidth]);
 
   const stepZoom = (direction: "in" | "out") => {
     const next =
@@ -1132,6 +1171,111 @@ export function CapCutTimeline({
               بازگردانی
             </button>
           )}
+
+          <button
+            type="button"
+            data-testid="timeline-jump-start-btn"
+            onClick={() => onSeek(0)}
+            title="پرش سریع به ابتدای ویدیو (00:00)"
+            className="hidden sm:inline-flex items-center gap-1 h-6.5 px-1.5 text-[10px] text-slate-300 hover:text-white bg-white/[0.05] hover:bg-white/[0.12] rounded-md cursor-pointer whitespace-nowrap"
+          >
+            شروع
+          </button>
+
+          <div
+            data-testid="timeline-frame-step-group"
+            dir="ltr"
+            className="hidden lg:inline-flex items-center gap-0.5 rounded-md bg-white/[0.04] border border-white/[0.08] p-0.5 shrink-0"
+            title="جابه‌جایی دقیق فریم‌به‌فریم (۰.۱ ثانیه) برای برش تمیز"
+          >
+            <button
+              type="button"
+              data-testid="timeline-step-back-btn"
+              onClick={() => onSeek(Math.max(0, Number((currentTime - 0.1).toFixed(2))))}
+              className="h-5.5 px-1.5 rounded text-[9.5px] font-mono-num font-bold text-slate-300 hover:text-white hover:bg-white/[0.1] cursor-pointer whitespace-nowrap"
+            >
+              -0.1s
+            </button>
+            <button
+              type="button"
+              data-testid="timeline-step-fwd-btn"
+              onClick={() => onSeek(Math.min(safeDuration, Number((currentTime + 0.1).toFixed(2))))}
+              className="h-5.5 px-1.5 rounded text-[9.5px] font-mono-num font-bold text-slate-300 hover:text-white hover:bg-white/[0.1] cursor-pointer whitespace-nowrap"
+            >
+              +0.1s
+            </button>
+          </div>
+
+          <span
+            data-testid="timeline-duration-summary-pill"
+            className="hidden xl:inline-flex items-center gap-1.5 h-6.5 px-2 rounded-md bg-emerald-500/10 border border-emerald-400/20 text-[10px] font-mono-num text-emerald-200 whitespace-nowrap shrink-0"
+            title="مدت زمان نهایی (مفید) و زمان حذف‌شده"
+          >
+            <span className="inline-flex items-center gap-1">
+              <span>مفید:</span>
+              <span dir="ltr" className="tabular-nums font-bold">{keptSec.toFixed(1)}s</span>
+            </span>
+            {removedSec > 0.05 && (
+              <span className="inline-flex items-center gap-1 text-rose-300">
+                <span>·</span>
+                <span>حذف:</span>
+                <span dir="ltr" className="tabular-nums font-bold">{removedSec.toFixed(1)}s</span>
+              </span>
+            )}
+          </span>
+
+          {isDemoMode && onRotateDemoBackdrop && (
+            <button
+              type="button"
+              data-testid="timeline-rotate-backdrop-btn"
+              onClick={onRotateDemoBackdrop}
+              title="تعویض خودکار تصویر پس‌زمینه نمونه"
+              className="inline-flex items-center gap-1 h-6.5 px-1.5 text-[10px] font-semibold text-amber-200 bg-amber-500/12 hover:bg-amber-500/24 border border-amber-400/25 rounded-md cursor-pointer whitespace-nowrap"
+            >
+              <Camera className="w-3 h-3 text-amber-300" />
+              <span className="hidden md:inline">پس‌زمینه بعدی</span>
+            </button>
+          )}
+
+          {onClearAllSegments && (
+            confirmClearAllSegments ? (
+              <div className="inline-flex items-center gap-1 h-6.5 px-1.5 rounded-md bg-rose-600/25 border border-rose-400/50">
+                <span className="text-[10px] font-bold text-rose-100 whitespace-nowrap">
+                  همه بخش‌ها پاک شوند؟
+                </span>
+                <button
+                  type="button"
+                  data-testid="timeline-clear-all-confirm-btn"
+                  onClick={() => {
+                    onClearAllSegments();
+                    setConfirmClearAllSegments(false);
+                  }}
+                  className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-rose-600 hover:bg-rose-500 text-white cursor-pointer whitespace-nowrap"
+                >
+                  بله
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearAllSegments(false)}
+                  className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-white/10 hover:bg-white/20 text-white cursor-pointer whitespace-nowrap"
+                >
+                  خیر
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                data-testid="timeline-clear-all-segments-btn"
+                onClick={() => setConfirmClearAllSegments(true)}
+                title="پاک‌سازی یکجا و سریع همه بخش‌های تایم‌لاین بدون هنگ (قابل واگرد)"
+                className="inline-flex items-center gap-1 h-6.5 px-1.5 text-[10px] font-semibold text-rose-300 hover:text-rose-100 bg-rose-500/12 hover:bg-rose-500/22 border border-rose-400/25 rounded-md cursor-pointer whitespace-nowrap"
+              >
+                <Trash2 className="w-3 h-3" />
+                <span className="hidden sm:inline">پاک کردن همه بخش‌ها</span>
+                <span className="sm:hidden">پاک همه</span>
+              </button>
+            )
+          )}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
@@ -1163,6 +1307,36 @@ export function CapCutTimeline({
             <span className="hidden sm:inline">
               {showAllTracks ? "لایه‌های فعال" : `همه (${orderedTracks.length})`}
             </span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="timeline-follow-btn"
+            onClick={() => setFollowPlayhead((v) => !v)}
+            className={`inline-flex items-center gap-1 h-6.5 px-1.5 text-[10px] font-semibold rounded-md cursor-pointer whitespace-nowrap transition-colors ${
+              followPlayhead
+                ? "bg-emerald-500/20 text-emerald-200 border border-emerald-400/35"
+                : "bg-white/[0.05] text-slate-400 hover:text-white border border-transparent"
+            }`}
+            title="وقتی روشن است، تمام لایه‌ها همراه نوار پخش حرکت می‌کنند"
+          >
+            <span>{followPlayhead ? "دنبال پخش ✓" : "دنبال پخش"}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="timeline-subtitles-btn"
+            aria-expanded={showSubEditor}
+            onClick={() => setShowSubEditor((v) => !v)}
+            className={`inline-flex items-center gap-1 h-6.5 px-2 text-[10px] font-bold rounded-md cursor-pointer whitespace-nowrap transition-colors ${
+              showSubEditor
+                ? "bg-amber-400 text-[#140D08]"
+                : "bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-400/30"
+            }`}
+            title="ویرایشگر کامل زیرنویس‌های هوشمند فارسی روی تایم‌لاین"
+          >
+            <Subtitles className="w-3 h-3" />
+            <span>زیرنویس‌ها{textOverlays.length > 0 ? ` (${textOverlays.length})` : ""}</span>
           </button>
 
           <button
@@ -1275,6 +1449,33 @@ export function CapCutTimeline({
         <span className="font-mono-num text-[10px] font-bold text-amber-200 min-w-[34px] text-left shrink-0">
           {clampedZoom < 0.1 ? clampedZoom.toFixed(2) : clampedZoom.toFixed(1)}x
         </span>
+      </div>
+
+      {/* Collapsible Smart Persian Subtitle Editor right on the timeline */}
+      <div
+        data-testid="timeline-subtitles-drawer"
+        data-state={showSubEditor ? "open" : "closed"}
+        aria-hidden={!showSubEditor}
+        inert={!showSubEditor}
+        className="studio-collapse-y shrink-0"
+      >
+        <div className="studio-collapse-y-inner">
+          {showSubEditor && (
+            <TimelineSubtitleEditor
+              textOverlays={textOverlays}
+              selectedTextId={selection?.type === "text" ? selection.id : null}
+              playheadTime={currentTime}
+              duration={safeDuration}
+              onSelectText={(id) => onSelect({ type: "text", id })}
+              onSeek={onSeek}
+              onUpdateText={onUpdateTextOverlay}
+              onAddText={onAddTextOverlay}
+              onDeleteText={onDeleteTextOverlay}
+              onOpenAutoSubtitles={onOpenAutoSubtitles}
+              onClose={() => setShowSubEditor(false)}
+            />
+          )}
+        </div>
       </div>
 
       {/* Inline Track & Timeline Panel Height Control Panel (Mobile + Desktop!) */}

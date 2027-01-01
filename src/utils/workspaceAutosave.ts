@@ -21,6 +21,10 @@ export interface TadvinBinDraftState {
 
 export interface ShortsDraftState {
   customPrompt?: string;
+  topic?: string;
+  description?: string;
+  scenarioTechnique?: string;
+  aiAutoStyle?: boolean;
   count?: number;
   minDur?: number;
   maxDur?: number;
@@ -33,6 +37,13 @@ export interface ShortsDraftState {
 
 export interface MotionDraftState {
   prompt?: string;
+  topic?: string;
+  description?: string;
+  brandName?: string;
+  scenarioTechnique?: string;
+  viralStyleId?: string;
+  paletteId?: string;
+  fontChoiceId?: string;
   styleId?: string;
   intensity?: number;
   density?: string;

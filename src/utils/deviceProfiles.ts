@@ -230,3 +230,141 @@ export function estimateRecommendedStorageNote(
     message: `فضای آزاد فعلی حدود ${freeGb.toFixed(1)} GB است و برای ادیت با پروکسی وضعیت مناسبی دارد.`,
   };
 }
+
+export type UniversalPlatformId =
+  | "android_budget"
+  | "android_mid"
+  | "android_flagship"
+  | "iphone_ipad"
+  | "laptop_std"
+  | "desktop_pro";
+
+export interface UniversalPlatformPreset {
+  id: UniversalPlatformId;
+  category: "phone" | "tablet" | "computer";
+  label: string;
+  shortLabel: string;
+  examples: string;
+  profile: PerformanceProfile;
+  proxyResolution: ProxyResolution;
+  proxyQuality: ProxyQuality;
+  exportResolution: ExportResolution;
+  tip: string;
+}
+
+/**
+ * Universal hardware presets so any friend on any Android, iPhone, iPad,
+ * laptop, or desktop PC can pick a smooth preset in one tap.
+ */
+export const UNIVERSAL_PLATFORM_PRESETS: UniversalPlatformPreset[] = [
+  {
+    id: "android_budget",
+    category: "phone",
+    label: "اندروید اقتصادی",
+    shortLabel: "اقتصادی",
+    examples: "رم ۴ تا ۶GB · سری A و ردمی قدیمی",
+    profile: "lite",
+    proxyResolution: "360p",
+    proxyQuality: "fast",
+    exportResolution: "1080p",
+    tip: "حداقل مصرف رم و باتری با پروکسی سبک 360p و خروجی اصلی 1080p.",
+  },
+  {
+    id: "android_mid",
+    category: "phone",
+    label: "اندروید میان‌رده",
+    shortLabel: "میان‌رده",
+    examples: "رم ۶ تا ۸GB · نوت ۱۴، پوکو، سری A5x",
+    profile: "balanced",
+    proxyResolution: "480p",
+    proxyQuality: "balanced",
+    exportResolution: "1080p",
+    tip: "تعادل عالی سرعت و شفافیت برای ادیت روزمره و ریلز/شورتز.",
+  },
+  {
+    id: "android_flagship",
+    category: "phone",
+    label: "اندروید پرچمدار",
+    shortLabel: "پرچمدار",
+    examples: "S24 Ultra، شیائومی ۱۴، وان‌پلاس، پیکسل",
+    profile: "s24_balanced",
+    proxyResolution: "1080p",
+    proxyQuality: "balanced",
+    exportResolution: "4k",
+    tip: "مناسب فایل‌های 4K و 8K با پروکسی روان 1080p و کنترل حرارت.",
+  },
+  {
+    id: "iphone_ipad",
+    category: "tablet",
+    label: "آیفون و آیپد",
+    shortLabel: "iOS / iPad",
+    examples: "iPhone 11 تا 16 · iPad / Safari",
+    profile: "balanced",
+    proxyResolution: "540p",
+    proxyQuality: "balanced",
+    exportResolution: "1080p",
+    tip: "تنظیم بهینه برای محدودیت حافظه مرورگر سافاری و جلوگیری از رفرش صفحه.",
+  },
+  {
+    id: "laptop_std",
+    category: "computer",
+    label: "لپ‌تاپ معمولی",
+    shortLabel: "لپ‌تاپ",
+    examples: "ویندوز / مک‌بوک ایر / کروم‌بوک",
+    profile: "high",
+    proxyResolution: "720p",
+    proxyQuality: "sharp",
+    exportResolution: "1080p",
+    tip: "پیش‌نمایش شفاف ۱۰۰٪ با پروکسی سبک برای ویدیوهای طولانی یوتیوب.",
+  },
+  {
+    id: "desktop_pro",
+    category: "computer",
+    label: "کامپیوتر حرفه‌ای",
+    shortLabel: "PC / Pro",
+    examples: "دسکتاپ گیمینگ، مک‌بوک پرو، رم ۱۶GB+",
+    profile: "s24_ultra_8k",
+    proxyResolution: "1080p",
+    proxyQuality: "sharp",
+    exportResolution: "4k",
+    tip: "حداکثر جزئیات فریم‌به‌فریم، رنگ‌سنجی دقیق و خروجی سریع 4K/8K.",
+  },
+];
+
+export function detectUniversalPlatformPreset(
+  userAgent: string,
+  deviceMemoryGb?: number | null,
+  hardwareConcurrency?: number | null
+): UniversalPlatformPreset {
+  const ua = (userAgent || "").toLowerCase();
+  const mem = typeof deviceMemoryGb === "number" && Number.isFinite(deviceMemoryGb) ? deviceMemoryGb : null;
+  const cores =
+    typeof hardwareConcurrency === "number" && Number.isFinite(hardwareConcurrency)
+      ? hardwareConcurrency
+      : null;
+
+  const findPreset = (id: UniversalPlatformId) =>
+    UNIVERSAL_PLATFORM_PRESETS.find((p) => p.id === id) || UNIVERSAL_PLATFORM_PRESETS[1];
+
+  if (/iphone|ipad|ipod/.test(ua) || (/macintosh/.test(ua) && /mobile/.test(ua))) {
+    return findPreset("iphone_ipad");
+  }
+  if (/sm-s928|sm-s926|sm-s921|s24\s*ultra|pixel\s*[89]|xiaomi\s*14|oneplus\s*1[123]/.test(ua)) {
+    return findPreset("android_flagship");
+  }
+  if (/android/.test(ua)) {
+    if ((mem !== null && mem <= 4) || (cores !== null && cores <= 4)) {
+      return findPreset("android_budget");
+    }
+    if (mem !== null && mem >= 12) {
+      return findPreset("android_flagship");
+    }
+    return findPreset("android_mid");
+  }
+  // Desktop / Laptop / Chromebook
+  if ((mem !== null && mem >= 16) || (cores !== null && cores >= 10)) {
+    return findPreset("desktop_pro");
+  }
+  return findPreset("laptop_std");
+}
+

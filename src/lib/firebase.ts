@@ -12,13 +12,13 @@ import firebaseConfig from "../../firebase-applet-config.json";
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
 // CRITICAL: Always pass the provisioned named database ID for Enterprise Edition Firestore.
-// Auto-detect long polling prevents 10s WebChannel stalls behind VPNs, proxies, and iframes.
+// Force long polling avoids WebChannel connection-failed errors inside iframes, VPNs, proxies, and Android WebViews.
 function createDb(): Firestore {
   try {
     return initializeFirestore(
       app,
       {
-        experimentalAutoDetectLongPolling: true,
+        experimentalForceLongPolling: true,
         ignoreUndefinedProperties: true,
       },
       firebaseConfig.firestoreDatabaseId
@@ -94,18 +94,20 @@ export async function testConnection(): Promise<boolean> {
     return false;
   }
   try {
-    await getDocFromServer(doc(db, "test", "connection"));
+    const probe = getDocFromServer(doc(db, "test", "connection"));
+    const timeout = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("unavailable")), 5000)
+    );
+    await Promise.race([probe, timeout]);
     return true;
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     if (
       msg.includes("the client is offline") ||
       msg.includes("Could not reach Cloud Firestore backend") ||
-      msg.includes("unavailable")
+      msg.includes("unavailable") ||
+      msg.includes("Connection failed")
     ) {
-      console.warn(
-        "Firestore backend unreachable right now; continuing in local offline mode."
-      );
       return false;
     }
     // Permission denied on default-deny test doc confirms live connectivity to Firestore

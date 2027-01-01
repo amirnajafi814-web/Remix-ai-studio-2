@@ -94,11 +94,8 @@ export function StylePickerModal({
       <div className="w-full sm:max-w-5xl max-h-[94vh] sm:max-h-[90vh] flex flex-col bg-[#0E0B0A] border border-amber-200/[0.16] rounded-t-3xl sm:rounded-2xl shadow-[0_24px_90px_rgba(0,0,0,0.8)] overflow-hidden text-[#FBF4ED]">
         {/* Atmospheric Header */}
         <div
+          data-style-modal-header="true"
           className="shrink-0 px-4 sm:px-5 pt-3.5 pb-3 border-b border-amber-200/[0.1] flex items-start justify-between gap-3"
-          style={{
-            background:
-              "radial-gradient(60% 100% at 90% 0%, rgba(245, 158, 11, 0.2), transparent 65%), linear-gradient(180deg, #1E1410 0%, #150F0D 100%)",
-          }}
         >
           <div className="space-y-1 min-w-0">
             <div className="inline-flex items-center gap-1.5 text-[10.5px] font-bold text-amber-300">
@@ -192,7 +189,10 @@ export function StylePickerModal({
           </div>
 
           {/* Selected Style Auto-Workspace & AI Preview Card */}
-          <div className="p-3 rounded-2xl bg-gradient-to-l from-[#241812] via-[#1A1310] to-[#150F0D] border border-amber-300/25 space-y-2">
+          <div
+            data-style-modal-summary="true"
+            className="p-3 rounded-2xl bg-gradient-to-l from-[#241812] via-[#1A1310] to-[#150F0D] border border-amber-300/25 space-y-2"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Wand2 className="w-4 h-4 text-amber-400 shrink-0" />
@@ -274,6 +274,14 @@ export function StylePickerModal({
           >
             <Sparkles className="w-4 h-4" />
             <span>شروع همراه با هوش مصنوعی</span>
+          </button>
+          <button
+            type="button"
+            data-testid="style-skip-btn"
+            onClick={onClose}
+            className="h-11 px-3.5 rounded-xl bg-[#221914] hover:bg-[#2C201A] border border-amber-200/[0.14] text-amber-100/75 text-xs font-bold cursor-pointer whitespace-nowrap"
+          >
+            رد کردن
           </button>
         </div>
       </div>

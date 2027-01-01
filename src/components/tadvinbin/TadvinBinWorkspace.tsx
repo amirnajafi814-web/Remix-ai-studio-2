@@ -10,6 +10,7 @@ import {
   Loader2,
   Microscope,
   Play,
+  RefreshCw,
   ScanSearch,
   Sparkles,
   Upload,
@@ -18,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { clearAppCachesAndReload } from "../../utils/cacheRecovery";
 import {
   ANALYSIS_MODE_META,
   extractYouTubeVideoId,
@@ -50,6 +52,7 @@ import type { ActiveStyleBridge } from "../../utils/referenceLinks";
 import { YouTubePlayer } from "./YouTubePlayer";
 import { CastProfilesPanel } from "../CastProfilesPanel";
 import type { CastProfileGroup } from "../../utils/castProfiles";
+import { ErrorBoundary } from "../ErrorBoundary";
 
 export type TadvinBinTab =
   | "analyze"
@@ -304,8 +307,13 @@ export function TadvinBinWorkspace({
     [history, activeAnalysisId]
   );
 
+  const prevInitialTabRef = useRef<TadvinBinTab>(initialTab);
   useEffect(() => {
-    setActiveTab(initialTab);
+    // Only override activeTab when parent explicitly changes initialTab prop
+    if (prevInitialTabRef.current !== initialTab) {
+      prevInitialTabRef.current = initialTab;
+      setActiveTab(initialTab);
+    }
   }, [initialTab]);
 
   const showNotice = (msg: string) => setNotice(msg);
@@ -389,7 +397,13 @@ export function TadvinBinWorkspace({
       setActiveTab("analyze");
       showNotice("تحلیل با موفقیت آماده و ذخیره شد.");
     } catch (err) {
-      setAnalyzeError(err instanceof Error ? err.message : "خطای غیرمنتظره در تحلیل.");
+      const offline = typeof navigator !== "undefined" && !navigator.onLine;
+      const baseMsg = err instanceof Error ? err.message : "خطای غیرمنتظره در تحلیل.";
+      setAnalyzeError(
+        offline
+          ? "اینترنت قطع است؛ تحلیل مستقیم ویدیوی یوتیوب/سرور نیاز به اینترنت دارد. می‌توانید از بخش «راهنمای تولید»، «پرامپت‌ساز»، «لینک‌های مرجع» یا تاریخچه ذخیره‌شده به‌صورت آفلاین استفاده کنید."
+          : baseMsg
+      );
     } finally {
       setIsAnalyzing(false);
     }
@@ -569,6 +583,17 @@ export function TadvinBinWorkspace({
           )}
           <button
             type="button"
+            data-testid="tadvinbin-clear-cache-btn"
+            onClick={() => void clearAppCachesAndReload()}
+            title="پاک‌سازی کش قدیمی تدوین‌بین (پروژه‌ها و تاریخچه سالم می‌مانند)"
+            aria-label="پاک‌سازی کش تدوین‌بین"
+            className="h-8 px-2 rounded-lg inline-flex items-center gap-1 text-[10.5px] font-semibold text-amber-200/85 hover:text-amber-100 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/25 cursor-pointer whitespace-nowrap"
+          >
+            <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">رفع کش</span>
+          </button>
+          <button
+            type="button"
             onClick={onClose}
             aria-label="بستن تدوین‌بین"
             className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-amber-100/60 hover:text-[#FBF4ED] hover:bg-amber-100/[0.08] cursor-pointer"
@@ -610,6 +635,7 @@ export function TadvinBinWorkspace({
       {/* Main Scrollable Content */}
       <main className="flex-1 overflow-y-auto px-2 sm:px-3.5 py-3">
         <div className="max-w-full mx-auto animate-view-in">
+          <ErrorBoundary key={activeTab}>
           {activeTab === "analyze" && (
             <div className="space-y-6">
               {/* Source & Analysis Launcher */}
@@ -1077,6 +1103,7 @@ export function TadvinBinWorkspace({
               onStartNew={() => setActiveTab("analyze")}
             />
           )}
+          </ErrorBoundary>
         </div>
       </main>
     </div>

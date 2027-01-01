@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { useOnlineStatus } from "../hooks/useOnlineStatus";
 import { CHANNEL_MODES, getChannelModeConfig } from "../data/channelModes";
+import { FilmingStylesAiCard } from "./FilmingStylesAiCard";
 import {
   ANIMATED_OVERLAY_PRESETS,
   EFFECT_PRESETS,
@@ -242,6 +243,7 @@ interface LibrarySidebarProps {
   onPreviewShortRange?: (start: number, end: number) => void;
   onTransferShortToTimeline?: (candidate: ShortsCandidate) => void;
   onExportShort?: (candidate: ShortsCandidate) => void;
+  onUploadShortVideo?: () => void;
   retentionReport?: RetentionReport | null;
   onRetentionReportChange?: (next: RetentionReport) => void;
   onSendHookToShorts?: (hookText: string) => void;
@@ -385,6 +387,7 @@ export function LibrarySidebar({
   onPreviewShortRange,
   onTransferShortToTimeline,
   onExportShort,
+  onUploadShortVideo,
   retentionReport = null,
   onRetentionReportChange,
   onSendHookToShorts,
@@ -664,6 +667,13 @@ export function LibrarySidebar({
                 {modeConfig.tagline}
               </p>
             </div>
+
+            {/* Upgraded Filming & Shooting Styles Guide (linked directly to AI edit prompts) */}
+            <FilmingStylesAiCard
+              onApplyPrompt={(prompt) => setAiText(prompt)}
+              onRunPrompt={(prompt) => onRunAiEdit(prompt, prioritiesSummary)}
+              aiLoading={aiLoading}
+            />
 
             {/* AI Eye Contact Card (Direct quick access from AI tab) */}
             <div className="p-3 rounded-xl bg-gradient-to-l from-amber-500/12 via-orange-500/8 to-transparent border border-amber-400/25 space-y-2">
@@ -1081,6 +1091,7 @@ export function LibrarySidebar({
             onPreviewRange={(s, e) => onPreviewShortRange?.(s, e)}
             onTransferShortToTimeline={(c) => onTransferShortToTimeline?.(c)}
             onExportShort={(c) => onExportShort?.(c)}
+            onUploadVideoFile={onUploadShortVideo}
             captureKeyframes={captureKeyframes}
           />
         )}
